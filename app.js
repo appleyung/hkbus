@@ -22,21 +22,61 @@ const API = {
   CTB: 'https://' + 'rt.data' + '.gov.hk/v2/transport/citybus',
   MTR: 'https://' + 'rt.data' + '.gov.hk/v1/transport/mtr/bus/getSchedule',
   KMB_STOP_LIST: 'https://' + 'data.etabus' + '.gov.hk/v1/transport/kmb/stop',
-  FARE_DATA: 'https://static.data.gov.hk/td/routes-fares-geojson/JSON_BUS.json'
+  FARE_DATA: 'https://static.data.gov.hk/td/routes-fares-geojson/JSON_BUS.json',
+  HKBUS_ROUTEFARELIST: 'https://data.hkbus.app/routeFareList.min.json'
 };
 
+// 站名對照表：KMB 16位hex ID -> GitHub(hk-bus-crawling) 站名（含月台號，如 "葵芳邨 (KW126)"）
+// 注意：GitHub stopList 嘅 key 係聚合 ID，唔係 KMB hex ID，所以必須用 stopMap 做轉譯
+let ghStopNameMap = {};
+
+async function loadStopPoleMap() {
+  try {
+    const cached = localStorage.getItem('gh_stop_names_v2');
+    if (cached) { ghStopNameMap = JSON.parse(cached); return; }
+    const res = await safeFetch(API.HKBUS_ROUTEFARELIST);
+    if (res && res.stopList) {
+      // 途徑一：stopMap 入面 ["kmb", "4A68E282FEB3DAED"] -> 聚合ID -> stopList[聚合ID].name.zh
+      const stopMap = res.stopMap || {};
+      Object.entries(stopMap).forEach(([aggId, pairs]) => {
+        if (!Array.isArray(pairs)) return;
+        const kmbPair = pairs.find(p => Array.isArray(p) && p[0] === 'kmb');
+        if (kmbPair && res.stopList[aggId]) {
+          const zh = res.stopList[aggId].name ? res.stopList[aggId].name.zh : '';
+          if (zh) ghStopNameMap[String(kmbPair[1]).toUpperCase()] = zh;
+        }
+      });
+      // 途徑二：如果 stopList key 本身就係 KMB hex ID，直接用
+      Object.entries(res.stopList).forEach(([id, info]) => {
+        const zh = info && info.name ? info.name.zh : '';
+        if (zh && !ghStopNameMap[String(id).toUpperCase()]) ghStopNameMap[String(id).toUpperCase()] = zh;
+      });
+      try { localStorage.setItem('gh_stop_names_v2', JSON.stringify(ghStopNameMap)); } catch (e) {}
+    }
+  } catch (e) {
+    console.warn('無法載入站名對照表:', e);
+  }
+}
+
 function getStopTag(rawName, id) {
-  // 嘗試從站名提取括號內編號，格式如 (XX123)
+  // 優先從站名提取括號內嘅官方站柱編號，格式如 (KW126)、(SS445)
   const m = String(rawName || '').match(/\(([A-Z]{2}\d{3})\)/);
   if (m) return `[${m[1]}]`;
+  
+  // 如果站名冇括號編號，但用戶要求顯示完整16位 ID
+  // 直接返回完整 ID（唔縮短）
+  if (id && id.length === 16) {
+    return `[${String(id).toUpperCase()}]`;
+  }
+  
   // fallback: 從 stop ID 提取有意義的識別碼
   if (id) {
     const idStr = String(id).toUpperCase();
     // 嘗試匹配 ID 中的字母+數字組合（如 AC944）
     const m2 = idStr.match(/([A-Z]{2}\d{3})/);
     if (m2) return `[${m2[1]}]`;
-    // 最后 fallback: 取 stop ID 後6碼作為識別碼
-    return `[${idStr.slice(-6)}]`;
+    // 最后 fallback: 取完整 ID
+    return `[${idStr}]`;
   }
   return '';
 }
@@ -183,50 +223,55 @@ async function renderMaps(lat, lng) {
   setTimeout(() => state.map.invalidateSize(), 200);
 }
 
-// 站柱編號對照表（從官方 Stop List API 動態載入，不再硬編碼）
-// state.stopPoleMap 會由 loadStopPoleMap() 填充
 
-// 從官方 Stop List API 載入站點資料（注意：API 唔包含站柱編號）
-async function loadStopPoleMap() {
-  try {
-    const res = await safeFetch(API.KMB_STOP_LIST);
-    if (res.data && Array.isArray(res.data)) {
-      // KMB Stop List API 只包含基本站點資料，冇站柱編號
-      // 呢度可以快取站名同座標，但唔好期望有 KW### 編號
-      console.log(`已載入 ${res.data.length} 個站點資料（注意：API 不提供站柱編號）`);
-    }
-  } catch (e) {
-    console.warn('無法載入站點資料:', e);
-  }
-}
-
-// 載入路線車資資料（從運輸署開放數據）
+// 載入路線車資資料（從運輸署開放數據 - GeoJSON格式）
 async function loadFareData() {
   try {
     const res = await safeFetch(API.FARE_DATA);
-    if (res && Array.isArray(res)) {
-      // 建立 route -> {adult, child, senior} 映射
-      res.forEach(item => {
-        const routeName = item.route || item.Route;
-        if (!routeName) return;
+    // JSON_BUS.json 係 GeoJSON FeatureCollection 格式
+    if (res && res.type === 'FeatureCollection' && Array.isArray(res.features)) {
+      // 建立 routeNameC -> fullFare 映射（取每條路線第一個出現的 fullFare）
+      const fareMap = {};
+      res.features.forEach(feature => {
+        if (!feature.properties) return;
         
-        // 嘗試多種欄位名稱（兼容唔同格式）
-        const adult = item.fullFare || item.FullFare || item.adultFare || item.AdultFare;
-        const child = item.childFare || item.ChildFare || item.smallFare || item.SmallFare;
-        const senior = item.seniorFare || item.SeniorFare || item.elderlyFare || item.ElderlyFare;
+        const props = feature.properties;
+        const routeName = props.routeNameC || props.routeNameS || props.routeNameE;
+        const fullFare = props.fullFare;
         
-        if (adult || child || senior) {
-          state.fareMap[routeName] = {
-            adult: adult || '?',
-            child: child || '?',
-            senior: senior || '?'
-          };
+        // 只儲存每條路線第一次出現嘅 fullFare（避免重複）
+        if (routeName && fullFare !== undefined && !fareMap[routeName]) {
+          fareMap[routeName] = fullFare;
         }
       });
-      console.log(`已載入 ${Object.keys(state.fareMap).length} 條路線嘅車資資料`);
+      
+      state.fareMap = fareMap;
     }
   } catch (e) {
     console.warn('無法載入車資資料:', e);
+  }
+}
+
+// 車資 fallback：如果 JSON_BUS.json 失敗，改用 hk-bus-crawling routeList 嘅 fares 欄位
+async function loadFareDataFallback() {
+  if (Object.keys(state.fareMap).length > 0) return;
+  try {
+    const res = await safeFetch(API.HKBUS_ROUTEFARELIST);
+    if (res && res.routeList) {
+      const fareMap = {};
+      Object.values(res.routeList).forEach(entry => {
+        const route = entry.route;
+        const fares = entry.fares;
+        if (route && Array.isArray(fares)) {
+          // 取該路線第一個非 null 嘅車資
+          const firstFare = fares.find(f => f !== null && f !== undefined);
+          if (firstFare !== undefined && !fareMap[route]) fareMap[route] = firstFare;
+        }
+      });
+      state.fareMap = fareMap;
+    }
+  } catch (e) {
+    console.warn('車資 fallback 載入失敗:', e);
   }
 }
 
@@ -285,6 +330,8 @@ function updateFareDisplay() {
 
 // 載入所有附近站嘅 ETA，按時間排序
 async function loadAllNearbyEtas() {
+  // 確保站名對照表已載入（避免渲染時 ghStopNameMap 仲係空）
+  if (Object.keys(ghStopNameMap).length === 0) await loadStopPoleMap();
   if (state.nearStops.length === 0) {
     document.getElementById('nearby-eta-list').innerHTML = '<p style="color:#6b7280;font-size:0.78rem;padding:4px 0;">350米內無巴士站</p>';
     return;
@@ -310,8 +357,11 @@ async function loadAllNearbyEtas() {
       const mins = Math.max(0, Math.round((new Date(x.eta) - Date.now()) / 60000));
       const key = `${x.route}_${stopIdx}`; // 用 route+stopIdx 做 unique key
       
+      // 從 state.nearStops[stopIdx] 攞完整嘅 stop ID（16位hex）
+      const fullStopId = state.nearStops[stopIdx]?.stop || '';
+      
       if (!mergedRoutes[key]) {
-        mergedRoutes[key] = { ...x, mins, stopName, etas: [mins] };
+        mergedRoutes[key] = { ...x, mins, stopName, etas: [mins], stop: fullStopId };
       } else if (mergedRoutes[key].etas.length < 2) {
         mergedRoutes[key].etas.push(mins);
         mergedRoutes[key].etas.sort((a, b) => a - b);
@@ -332,34 +382,44 @@ function renderEtaList(sortedRoutes) {
     const timeText1 = etas[0] === 0 ? '即將抵達' : `${etas[0]}分鐘`;
     const timeText2 = etas.length > 1 ? (etas[1] === 0 ? '即將抵達' : `${etas[1]}分鐘`) : '';
     
-    // 取得巴士公司資訊
-    const operators = [];
-    if (/^[1-9]/.test(x.route)) operators.push('KMB');
-    if (['A','E','N','S'].some(p => x.route.startsWith(p))) operators.push('CTB');
+    // 取得三個巴士公司狀態（有服務=著燈，無服務=灰色）
+    const hasKMB = /^[1-9]/.test(x.route);
+    const hasCTB = ['A','E','N','S'].some(p => x.route.startsWith(p));
+    const hasMTR = /^K\d/.test(x.route); // MTR巴士通常係 K 開頭
     
-    // 取得車資資料
+    // 取得車資資料（官方數據只有單一 fullFare）
     const fareData = state.fareMap[x.route];
     let fareText = '$?';
-    if (fareData && typeof fareData === 'object') {
-      const adult = fareData.adult || fareData.Adult || '?';
-      const child = fareData.child || fareData.Child || '?';
-      const senior = fareData.senior || fareData.Senior || '?';
-      fareText = `$${adult}/$${child}/$${senior}`;
-    } else if (fareData) {
+    if (fareData !== undefined && fareData !== null) {
       fareText = `$${fareData}`;
     }
     
-    return `<div style="padding:6px 0;border-bottom:1px solid #f3f4f6;">
-      <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.85rem;margin-bottom:2px;">
-        <span><strong style="color:#e31937;">${x.route}</strong> 往 ${x.dest_tc} <span style="color:#6b7280;font-size:0.7rem;">(${x.stopName})</span></span>
-        <div style="text-align:right;white-space:nowrap;margin-left:6px;">
-          <strong style="color:#e31937;">${timeText1}</strong>
-          ${timeText2 ? `<br><span style="color:#6b7280;font-size:0.75rem;">${timeText2}</span>` : ''}
+    // 取得完整 stop ID（從 x.stop 欄位）
+    const stopId = x.stop || '';
+    
+    // 站名直接用 GitHub(hk-bus-crawling) 數據：name.zh 已包含月台號，如 "葵芳邨 (KW126)"
+    const ghName = ghStopNameMap[String(stopId).toUpperCase()] || x.stopName || stopId;
+    
+    // 時間欄：第一個紅色、第二個灰色，分兩行顯示
+    const timeLines = etas.slice(0, 2).map((m, i) => `<div><strong style="color:${i === 0 ? '#e31937' : '#6b7280'};">${m === 0 ? '即將抵達' : `${m}分鐘`}</strong></div>`);
+    
+    return `<div style="padding:6px 0;border-bottom:1px solid #f3f4f6;display:flex;gap:8px;align-items:center;">
+      <div style="flex:1;min-width:0;overflow:hidden;">
+        <div style="font-size:0.85rem;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+          <strong style="color:#e31937;">${x.route}</strong> 往 ${x.dest_tc}
+        </div>
+        <div style="display:flex;gap:4px;font-size:0.7rem;color:#6b7280;align-items:center;margin-top:3px;">
+          <span class="operator-badge" style="background:${hasKMB ? '#fee2e2' : '#f3f4f6'};color:${hasKMB ? '#991b1b' : '#9ca3af'};border:1px solid ${hasKMB ? '#fca5a5' : '#d1d5db'};">KMB</span>
+          <span class="operator-badge" style="background:${hasCTB ? '#fef3c7' : '#f3f4f6'};color:${hasCTB ? '#92400e' : '#9ca3af'};border:1px solid ${hasCTB ? '#fcd34d' : '#d1d5db'};">CTB</span>
+          <span class="operator-badge" style="background:${hasMTR ? '#dbeafe' : '#f3f4f6'};color:${hasMTR ? '#1e40af' : '#9ca3af'};border:1px solid ${hasMTR ? '#93c5fd' : '#d1d5db'};">MTR</span>
         </div>
       </div>
-      <div style="display:flex;gap:4px;font-size:0.7rem;color:#6b7280;align-items:center;">
-        ${operators.map(op => `<span class="operator-badge op-${op.toLowerCase()}">${op}</span>`).join('')}
-        <span style="margin-left:auto;color:#059669;font-weight:700;">${fareText}</span>
+      <div style="min-width:150px;text-align:left;">
+        <div style="color:#6b7280;font-size:0.8rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${ghName}</div>
+        <div style="color:#059669;font-weight:700;font-size:0.85rem;margin-top:3px;">${fareText}</div>
+      </div>
+      <div style="text-align:right;white-space:nowrap;min-width:80px;line-height:1.35;font-size:0.78rem;">
+        ${timeLines.join('')}
       </div>
     </div>`;
   }).join('') || '<p style="color:#6b7280;font-size:0.78rem;padding:4px 0;">此站暫無班次</p>';
@@ -374,7 +434,9 @@ async function updateNearby(lat, lng) {
     return { ...s, dist: Math.round(6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))) };
   }).filter(s => s.dist <= 350).sort((a, b) => a.dist - b.dist);
   const sel = document.getElementById('nearby-stop-select');
-  sel.innerHTML = state.nearStops.map((s, i) => `<option value="${s.stop}">${i + 1}. ${fmtKmbStop(s.name_tc, s.stop)} - ${s.dist}米</option>`).join('') || '<option>350米內無九巴站</option>';
+  // 加入「全部」選項作為第0項
+  const allOption = state.nearStops.length > 0 ? `<option value="ALL">0. 全部附近站 (${state.nearStops.length}個)</option>` : '';
+  sel.innerHTML = allOption + state.nearStops.map((s, i) => `<option value="${s.stop}">${i + 1}. ${fmtKmbStop(s.name_tc, s.stop)} - ${s.dist}米</option>`).join('') || '<option>350米內無九巴站</option>';
   if (state.map) {
     state.markers.forEach(m => state.map.removeLayer(m));
     state.markers = [L.circleMarker([lat, lng], { radius: 7, color: '#2563eb', fillOpacity: 0.9 }).addTo(state.map)];
@@ -481,11 +543,13 @@ async function loadRouteEta() {
 async function boot() {
   initAppleIcon(); renderKeypad();
   
-  // 載入站柱編號對照表（從官方 Stop List API）
-  loadStopPoleMap().catch(err => console.warn('站柱編號載入失敗:', err));
+  // 載入站名對照表（從 hk-bus-crawling，含月台號）
+  loadStopPoleMap().catch(err => console.warn('站名對照表載入失敗:', err));
   
-  // 載入路線車資資料（從運輸署開放數據）
-  loadFareData().catch(err => console.warn('車資資料載入失敗:', err));
+  // 載入路線車資資料（運輸署開放數據；失敗則 fallback 去 hk-bus-crawling）
+  loadFareData().then(() => {
+    if (Object.keys(state.fareMap).length === 0) return loadFareDataFallback();
+  }).catch(err => console.warn('車資資料載入失敗:', err));
   
   // 初始化地圖顯示狀態（預設 Google Map）
   $('osm-map').classList.toggle('hidden', state.useGoogleMap);
