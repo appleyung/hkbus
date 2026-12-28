@@ -89,13 +89,19 @@ function fmtKmbStop(rawName, id) {
   return tag ? `${clean} ${tag}` : clean;
 }
 
+// 移除 UTF-8 BOM（JSON_BUS.json 開頭有 \uFEFF，直接 JSON.parse 會報錯）
+function stripBom(s) {
+  return s.charCodeAt(0) === 0xFEFF ? s.slice(1) : s;
+}
+
 async function safeFetch(url, opt = {}) {
   const ctrl = new AbortController();
-  const tid = setTimeout(() => ctrl.abort(), 4500);
+  // JSON_BUS.json 檔案高達 77MB，需要較長 timeout；其他 API 維持 4.5 秒
+  const tid = setTimeout(() => ctrl.abort(), url.indexOf('routes-fares-geojson') >= 0 ? 30000 : 4500);
   try {
     const res = await fetch(url, { ...opt, signal: ctrl.signal });
     clearTimeout(tid);
-    const txt = await res.text();
+    const txt = stripBom(await res.text());
     return txt ? JSON.parse(txt) : {};
   } catch (e) { clearTimeout(tid); throw e; }
 }
