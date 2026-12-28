@@ -43,6 +43,13 @@
     select { width: 100%; padding: 9px; border: 1px solid var(--border); border-radius: 8px; font-size: 0.9rem; background: #fff; }
     .btn { padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: #fff; cursor: pointer; font-size: 0.82rem; font-weight: 700; white-space: nowrap; }
     .hidden { display: none !important; }
+    /* ETA列表兩行顯示樣式 */
+    #nearby-eta-list > div { transition: background 0.2s; }
+    #nearby-eta-list > div:hover { background: #f9fafb; }
+    .operator-badge { display: inline-block; padding: 1px 5px; border-radius: 4px; font-size: 0.65rem; font-weight: 700; margin-right: 3px; }
+    .op-kmb { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
+    .op-ctb { background: #dbeafe; color: #1e40af; border: 1px solid #93c5fd; }
+    .op-mtr { background: #f3f4f6; color: #374151; border: 1px solid #d1d5db; }
   </style>
 </head>
 <body>
@@ -59,11 +66,13 @@
           <button id="locate-btn" class="btn">定位</button>
         </div>
       </div>
-      <div class="map-wrap">
+      <div class="map-wrap" style="position:relative;">
+        <button id="fullscreen-map-btn" class="btn" style="position:absolute;top:4px;right:4px;z-index:1000;background:#fff;border:1px solid #e5e7eb;padding:4px 8px;font-size:0.75rem;">⛶ 放大</button>
         <div id="osm-map"></div>
         <iframe id="gmap-frame" class="hidden" loading="lazy"></iframe>
       </div>
       <select id="nearby-stop-select"><option>正在定位附近巴士站...</option></select>
+      <div id="fare-display" style="margin-top:4px;padding:6px;background:#fef3c7;border-radius:6px;font-size:0.8rem;display:none;"></div>
       <div id="nearby-eta-list"></div>
     </section>
     <section class="card">

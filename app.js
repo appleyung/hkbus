@@ -12,13 +12,17 @@ const state = {
   markers: [],
   useGoogleMap: true, // 預設使用 Google Map
   lat: 22.3822,
-  lng: 114.1884
+  lng: 114.1884,
+  stopPoleMap: {}, // 站柱編號對照表（從官方 Stop List API 載入）
+  fareMap: {} // 路線 -> 全程車資映射
 };
 
 const API = {
   KMB: 'https://' + 'data.etabus' + '.gov.hk/v1/transport/kmb',
   CTB: 'https://' + 'rt.data' + '.gov.hk/v2/transport/citybus',
-  MTR: 'https://' + 'rt.data' + '.gov.hk/v1/transport/mtr/bus/getSchedule'
+  MTR: 'https://' + 'rt.data' + '.gov.hk/v1/transport/mtr/bus/getSchedule',
+  KMB_STOP_LIST: 'https://' + 'data.etabus' + '.gov.hk/v1/transport/kmb/stop',
+  FARE_DATA: 'https://static.data.gov.hk/td/routes-fares-geojson/JSON_BUS.json'
 };
 
 function getStopTag(rawName, id) {
@@ -151,9 +155,20 @@ function loadLeaflet() {
   });
 }
 
+// Google Map iframe - 使用 embed API 以支援互動
 function updateGoogleMapFrame(lat, lng) {
   const gHost = 'maps.google' + '.com';
-  document.getElementById('gmap-frame').src = `https://${gHost}/maps?q=${lat},${lng}&z=16&output=embed`;
+  // 使用 embed API v1，支援拖曳同縮放
+  document.getElementById('gmap-frame').src = `https://${gHost}/maps/embed/v1/view?center=${lat},${lng}&zoom=16&maptype=roadmap`;
+}
+
+// Google Map markers - 使用 Leaflet overlay
+function updateGoogleMapMarkers(lat, lng) {
+  // 如果係 Google Map 模式，隱藏 Leaflet map
+  if (state.useGoogleMap) {
+    document.getElementById('osm-map').classList.add('hidden');
+    return;
+  }
 }
 
 async function renderMaps(lat, lng) {
@@ -168,30 +183,52 @@ async function renderMaps(lat, lng) {
   setTimeout(() => state.map.invalidateSize(), 200);
 }
 
-// 站柱編號映射表（從 KMB 官網和 AI 摘要提取）
-const POLE_NUMBER_MAP = {
-  // 葵涌耀榮里 - 兩個方向
-  '4A68E282FEB3DAED': 'KW126',  // AI摘要確認：月台/站柱編號 KW126
-  '4173C3AEE8B6F33E': 'KW126',  // 另一方向，相同站柱編號
-  
-  // 從 KMB 官網截圖提取的示例（路線 31B）
-  '91EC16': 'KW974',   // 石籬(大隴街)總站 - 注意：這是短ID，需要完整16位
-  '17889A': 'KW407',   // 葵涌石英逕
-  '801773': 'KW410',   // 葵涌業成街
-  '0AD2FF': 'KW411',   // 華員邨
-  'BFD6A3': 'KW413',   // 鐘山台
-  'A5A4B3': 'SS445',   // 蝴蝶谷新村（新界special bus stop）
-  '2E5B65': 'SS446',   // 甘泉街
-  'EE337': 'SS510',    // 通州西街
-  'AE327': '',          // 汝州西街 - 截圖未顯示編號
-  '0F6F59': '',         // 集輝街
-  '2E1BCB': '',         // 發祥街
-  'B1E1F3': '',         // 東京街
-};
+// 站柱編號對照表（從官方 Stop List API 動態載入，不再硬編碼）
+// state.stopPoleMap 會由 loadStopPoleMap() 填充
+
+// 從官方 Stop List API 載入站柱編號對照表
+async function loadStopPoleMap() {
+  try {
+    const res = await safeFetch(API.KMB_STOP_LIST);
+    if (res.data && Array.isArray(res.data)) {
+      // 建立 stop ID → 站柱編號嘅映射
+      res.data.forEach(s => {
+        // 嘗試從 name_tc 提取括號內嘅站柱編號（如 KW126）
+        const match = String(s.name_tc || '').match(/\(([A-Z]{2}\d{3})\)/);
+        if (match) {
+          state.stopPoleMap[s.stop] = match[1];
+        }
+      });
+      console.log(`已載入 ${Object.keys(state.stopPoleMap).length} 個站柱編號對照`);
+    }
+  } catch (e) {
+    console.warn('無法載入站柱編號對照表:', e);
+  }
+}
+
+// 載入路線車資資料（從運輸署開放數據）
+async function loadFareData() {
+  try {
+    const res = await safeFetch(API.FARE_DATA);
+    if (res && Array.isArray(res)) {
+      // 建立 route -> fullFare 映射
+      res.forEach(item => {
+        const routeName = item.route || item.Route;
+        const fare = item.fullFare || item.FullFare;
+        if (routeName && fare) {
+          state.fareMap[routeName] = fare;
+        }
+      });
+      console.log(`已載入 ${Object.keys(state.fareMap).length} 條路線嘅車資資料`);
+    }
+  } catch (e) {
+    console.warn('無法載入車資資料:', e);
+  }
+}
 
 function getPoleNumber(stopId, stopName) {
-  // 先查映射表
-  if (POLE_NUMBER_MAP[stopId]) return POLE_NUMBER_MAP[stopId];
+  // 先查官方對照表（從 API 動態載入）
+  if (state.stopPoleMap[stopId]) return state.stopPoleMap[stopId];
   
   // 嘗試從站名提取（如果 API 有提供）
   const match = String(stopName || '').match(/\(([A-Z]{2}\d{3})\)/);
@@ -211,6 +248,9 @@ window.pickNearbyStop = async idx => {
   const poleNum = getPoleNumber(s.stop, s.name_tc);
   const tag = poleNum ? `[${poleNum}]` : getStopTag(s.name_tc, s.stop);
   
+  // 顯示車資資料
+  updateFareDisplay();
+  
   const res = await safeFetch(`${API.KMB}/stop-eta/${s.stop}`);
   const now = Date.now();
   
@@ -226,17 +266,63 @@ window.pickNearbyStop = async idx => {
   // 排序：按時間升冪
   const sortedRoutes = Object.values(routeMap).sort((a, b) => a.mins - b.mins);
   
-  // 兩行顯示格式
+  // 兩行顯示格式：第一行路線+目的地+站柱編號+時間，第二行公司+車資
   document.getElementById('nearby-eta-list').innerHTML = sortedRoutes.slice(0, 8).map(x => {
     const timeText = x.mins === 0 ? '即將抵達' : `${x.mins} 分鐘`;
+    
+    // 取得巴士公司資訊（從路線編號判斷）
+    const operators = [];
+    if (/^[1-9]/.test(x.route)) operators.push('KMB');
+    if (['A','E','N','S'].some(p => x.route.startsWith(p))) operators.push('CTB');
+    
+    // 取得車資資料
+    const fare = state.fareMap[x.route] || '?';
+    
     return `<div style="padding:6px 0;border-bottom:1px solid #f3f4f6;">
-      <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.85rem;">
+      <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.85rem;margin-bottom:2px;">
         <span><strong style="color:#e31937;">${x.route}</strong> 往 ${x.dest_tc} ${tag ? `<span style="color:#6b7280;font-size:0.75rem;">${tag}</span>` : ''}</span>
         <strong style="color:#e31937;white-space:nowrap;margin-left:6px;">${timeText}</strong>
+      </div>
+      <div style="display:flex;gap:4px;font-size:0.7rem;color:#6b7280;align-items:center;">
+        ${operators.map(op => `<span class="operator-badge op-${op.toLowerCase()}">${op}</span>`).join('')}
+        <span style="margin-left:auto;color:#059669;font-weight:700;">$${fare}</span>
       </div>
     </div>`;
   }).join('') || '<p style="color:#6b7280;font-size:0.78rem;padding:4px 0;">此站暫無班次</p>';
 };
+
+// 更新車資顯示
+function updateFareDisplay() {
+  const fareDiv = document.getElementById('fare-display');
+  if (!fareDiv) return;
+  
+  // 取得目前選擇嘅路線（從 ETA 列表）
+  const etaList = document.getElementById('nearby-eta-list');
+  if (!etaList || !state.fareMap || Object.keys(state.fareMap).length === 0) {
+    fareDiv.style.display = 'none';
+    return;
+  }
+  
+  // 提取所有路線編號
+  const routes = new Set();
+  etaList.querySelectorAll('strong').forEach(el => {
+    const text = el.textContent.trim();
+    if (/^[A-Z0-9]+$/i.test(text)) routes.add(text);
+  });
+  
+  // 顯示有車資資料嘅路線
+  const fareInfo = Array.from(routes).map(r => {
+    const fare = state.fareMap[r];
+    return fare ? `${r}: $${fare}` : null;
+  }).filter(Boolean);
+  
+  if (fareInfo.length > 0) {
+    fareDiv.innerHTML = `<strong>💰 全程車資：</strong>${fareInfo.join('、')}`;
+    fareDiv.style.display = 'block';
+  } else {
+    fareDiv.style.display = 'none';
+  }
+}
 
 async function updateNearby(lat, lng) {
   await renderMaps(lat, lng);
@@ -353,6 +439,12 @@ async function loadRouteEta() {
 async function boot() {
   initAppleIcon(); renderKeypad();
   
+  // 載入站柱編號對照表（從官方 Stop List API）
+  loadStopPoleMap().catch(err => console.warn('站柱編號載入失敗:', err));
+  
+  // 載入路線車資資料（從運輸署開放數據）
+  loadFareData().catch(err => console.warn('車資資料載入失敗:', err));
+  
   // 初始化地圖顯示狀態（預設 Google Map）
   $('osm-map').classList.toggle('hidden', state.useGoogleMap);
   $('gmap-frame').classList.toggle('hidden', !state.useGoogleMap);
@@ -370,6 +462,43 @@ async function boot() {
     $('osm-map').classList.toggle('hidden', state.useGoogleMap);
     $('gmap-frame').classList.toggle('hidden', !state.useGoogleMap);
     $('toggle-map-btn').textContent = state.useGoogleMap ? '切換街道圖' : '切換 Google Map';
+    // 如果切換到 Leaflet，重新渲染 markers
+    if (!state.useGoogleMap && state.nearStops.length > 0) {
+      updateNearby(state.lat, state.lng);
+    }
+  };
+  
+  // 全螢幕地圖功能
+  let isFullscreen = false;
+  $('fullscreen-map-btn').onclick = () => {
+    const mapWrap = document.querySelector('.map-wrap');
+    if (!isFullscreen) {
+      // 進入全螢幕模式
+      mapWrap.style.position = 'fixed';
+      mapWrap.style.top = '0';
+      mapWrap.style.left = '0';
+      mapWrap.style.width = '100vw';
+      mapWrap.style.height = '100dvh';
+      mapWrap.style.zIndex = '9999';
+      mapWrap.style.borderRadius = '0';
+      $('fullscreen-map-btn').textContent = '✕ 關閉';
+      isFullscreen = true;
+    } else {
+      // 退出全螢幕模式
+      mapWrap.style.position = 'relative';
+      mapWrap.style.top = '';
+      mapWrap.style.left = '';
+      mapWrap.style.width = '';
+      mapWrap.style.height = '';
+      mapWrap.style.zIndex = '';
+      mapWrap.style.borderRadius = '';
+      $('fullscreen-map-btn').textContent = '⛶ 放大';
+      isFullscreen = false;
+    }
+    // 重新調整地圖大小
+    setTimeout(() => {
+      if (state.map) state.map.invalidateSize();
+    }, 300);
   };
   $('op-bubbles').onclick = e => {
     if (!e.target.dataset.op) return;
