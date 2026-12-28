@@ -1,4 +1,4 @@
-<!-- ======== [1/1] HTML 對調清除退格、修復Google Map與一屏版面 ======== -->
+<!-- ======== [1/1] HTML 緊湊版面、放大列表字體與路線詳情結構 ======== -->
 <!DOCTYPE html>
 <html lang="zh-HK">
 <head>
@@ -12,25 +12,28 @@
     :root { --theme: #e31937; --bg: #f4f5f7; --card: #fff; --border: #e5e7eb; }
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, sans-serif; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
     body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior: none; background: var(--bg); color: #1f2937; display: flex; flex-direction: column; }
-    header { background: var(--theme); color: #fff; padding: calc(6px + env(safe-area-inset-top)) 10px 6px; display: flex; align-items: center; justify-content: center; gap: 6px; font-weight: 700; font-size: 0.9rem; flex-shrink: 0; }
-    .wrap { width: 100%; max-width: 402px; flex: 1; margin: 0 auto; padding: 6px; display: flex; flex-direction: column; justify-content: space-between; gap: 6px; overflow: hidden; }
-    @media (min-width: 768px) { body { position: static; overflow: auto; } .wrap { max-width: 1020px; display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 14px; padding: 14px; } }
-    .card { background: var(--card); border-radius: 12px; padding: 9px 10px; box-shadow: 0 1px 3px rgba(0,0,0,0.06); width: 100%; }
-    .map-wrap { position: relative; height: 118px; width: 100%; margin: 4px 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); touch-action: pinch-zoom pan-x pan-y; background: #e5e7eb; }
+    header { background: var(--theme); color: #fff; padding: calc(6px + env(safe-area-inset-top)) 10px 6px; display: flex; align-items: center; justify-content: center; gap: 6px; font-weight: 700; font-size: 0.92rem; flex-shrink: 0; }
+    .wrap { width: 100%; max-width: 402px; flex: 1; margin: 0 auto; padding: 8px; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+    @media (min-width: 768px) { body { position: static; overflow: auto; } .wrap { max-width: 1040px; display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 14px; padding: 14px; } }
+    .card { background: var(--card); border-radius: 12px; padding: 10px; box-shadow: 0 1px 3px rgba(0,0,0,0.06); width: 100%; }
+    .map-wrap { position: relative; height: 118px; width: 100%; margin: 5px 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); touch-action: pinch-zoom pan-x pan-y; background: #e5e7eb; }
     @media (min-width: 768px) { .map-wrap { height: 225px; } }
     #osm-map, #gmap-frame { width: 100%; height: 100%; border: none; touch-action: auto; display: block; }
-    .eta-scroll { height: 215px; overflow-y: auto; overscroll-behavior: contain; margin-top: 4px; }
-    .eta-row { display: grid; grid-template-columns: 44px 1fr auto 36px 52px; gap: 4px; align-items: center; padding: 5px 0; border-bottom: 1px solid #f3f4f6; font-size: 0.78rem; }
-    .badge { font-size: 0.65rem; font-weight: 800; padding: 2px 4px; border-radius: 4px; text-align: center; color: #fff; }
+    .eta-scroll { height: 225px; overflow-y: auto; overscroll-behavior: contain; margin-top: 5px; }
+    .eta-row { display: grid; grid-template-columns: 52px 1fr auto 38px 64px; gap: 5px; align-items: center; padding: 7px 2px; border-bottom: 1px solid #f3f4f6; font-size: 0.88rem; cursor: pointer; }
+    .eta-row:active { background: #fef2f2; }
+    .stop-item { padding: 7px 6px; border-bottom: 1px solid #f3f4f6; font-size: 0.86rem; cursor: pointer; display: flex; justify-content: space-between; align-items: center; }
+    .stop-item.active { background: #fef2f2; border-left: 3px solid var(--theme); font-weight: 700; }
+    .badge { font-size: 0.68rem; font-weight: 800; padding: 2px 4px; border-radius: 4px; text-align: center; color: #fff; }
     .b-KMB { background: #e31937; } .b-CTB { background: #d97706; } .b-MTR { background: #1d4ed8; }
-    .route-bar { display: flex; justify-content: space-between; align-items: center; border: 2px solid var(--theme); border-radius: 10px; padding: 5px 10px; font-size: 1.1rem; font-weight: 800; }
-    .kmb-pad { display: grid; grid-template-columns: 3fr 2fr; gap: 6px; margin-top: 6px; }
+    .route-bar { display: flex; justify-content: space-between; align-items: center; border: 2px solid var(--theme); border-radius: 10px; padding: 6px 10px; font-size: 1.15rem; font-weight: 800; }
+    .kmb-pad { display: grid; grid-template-columns: 3fr 2fr; gap: 6px; margin-top: 7px; }
     .num-grid, .alpha-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
-    .alpha-grid { max-height: 184px; overflow-y: auto; overscroll-behavior: contain; }
-    .key-btn { padding: 10px 0; border: 1px solid var(--border); border-radius: 8px; background: #f9fafb; font-weight: 800; font-size: 1.02rem; cursor: pointer; }
+    .alpha-grid { max-height: 190px; overflow-y: auto; overscroll-behavior: contain; }
+    .key-btn { padding: 10px 0; border: 1px solid var(--border); border-radius: 8px; background: #f9fafb; font-weight: 800; font-size: 1.05rem; cursor: pointer; }
     .key-btn:disabled { opacity: 0.22; cursor: not-allowed; }
-    select { width: 100%; padding: 5px; border: 1px solid var(--border); border-radius: 6px; font-size: 0.8rem; background: #fff; }
-    .btn { padding: 5px 9px; border: 1px solid var(--border); border-radius: 6px; background: #fff; cursor: pointer; font-size: 0.76rem; font-weight: 700; white-space: nowrap; }
+    select { width: 100%; padding: 6px; border: 1px solid var(--border); border-radius: 6px; font-size: 0.86rem; background: #fff; }
+    .btn { padding: 5px 9px; border: 1px solid var(--border); border-radius: 6px; background: #fff; cursor: pointer; font-size: 0.78rem; font-weight: 700; white-space: nowrap; }
     .hidden { display: none !important; }
   </style>
 </head>
@@ -42,7 +45,7 @@
   <main class="wrap">
     <section class="card" id="top-panel">
       <div id="nearby-view">
-        <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.8rem;">
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.86rem;">
           <strong>📍 附近巴士 (三巴合併)</strong>
           <div><button id="toggle-map-btn" class="btn">切換街道圖</button> <button id="locate-btn" class="btn">定位</button></div>
         </div>
@@ -51,16 +54,17 @@
         <div id="nearby-eta-list" class="eta-scroll"></div>
       </div>
       <div id="route-view" class="hidden">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-          <strong id="route-view-title" style="color:var(--theme);font-size:0.95rem;">路線查詢</strong>
-          <button id="back-nearby-btn" class="btn">← 返回附近</button>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
+          <strong id="route-view-title" style="color:var(--theme);font-size:1rem;">路線詳情</strong>
+          <div><button id="tab-stops-btn" class="btn">沿線車站</button> <button id="tab-info-btn" class="btn">頭尾班車</button> <button id="back-nearby-btn" class="btn">← 返回</button></div>
         </div>
-        <div style="display:flex;gap:5px;margin-bottom:6px;">
+        <div style="display:flex;gap:5px;margin-bottom:5px;">
           <select id="dir-select"></select>
           <button id="flip-dir-btn" class="btn">⇅ 調轉</button>
         </div>
-        <select id="stop-select" style="margin-bottom:4px;"></select>
-        <div id="route-eta-list" class="eta-scroll" style="height:245px;"></div>
+        <div id="next-3-box" style="background:#fff5f5;border:1px solid #fecaca;border-radius:8px;padding:6px 8px;margin-bottom:5px;font-size:0.84rem;"></div>
+        <div id="route-stops-list" class="eta-scroll" style="height:185px;"></div>
+        <div id="route-sched-box" class="eta-scroll hidden" style="height:185px;font-size:0.84rem;line-height:1.55;padding:4px;"></div>
       </div>
     </section>
     <section class="card">
@@ -71,8 +75,7 @@
       <div class="kmb-pad"><div class="num-grid" id="num-pad"></div><div class="alpha-grid" id="alpha-pad"></div></div>
     </section>
   </main>
-  <script src="app.js?v=20260106"></script>
+  <script src="app.js?v=20260108"></script>
 </body>
 </html>
 <!-- ======== [1/1] END ======== -->
-
