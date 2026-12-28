@@ -1,4 +1,4 @@
-// ======== [1/4] 全域狀態（預設 Google Map）、編號提取與極速快取 ========
+// ======== [1/4] 全域狀態、全形半形站牌編號解析與安全抓取 ========
 const state = {
   typed: '',
   allRoutes: [],
@@ -19,17 +19,17 @@ const API = {
 };
 
 function extractRealPole(rawName) {
-  const m = String(rawName || '').match(/\(([A-Z]{2}\d{3})\)/);
+  const m = String(rawName || '').match(/[\(（]([A-Z]{1,3}\d{2,4})[\)）]/);
   return m ? m[1] : '';
 }
 
 function cleanStopName(rawName) {
-  return String(rawName || '').replace(/\s*\([A-Z]{2}\d{3}\)/, '').trim();
+  return String(rawName || '').replace(/\s*[\(（][A-Z]{1,3}\d{2,4}[\)）]/, '').trim();
 }
 
 async function safeFetch(url, opt = {}) {
   const ctrl = new AbortController();
-  const tid = setTimeout(() => ctrl.abort(), 4500);
+  const tid = setTimeout(() => ctrl.abort(), 5000);
   try {
     const res = await fetch(url, { ...opt, signal: ctrl.signal });
     clearTimeout(tid);
@@ -51,9 +51,10 @@ function initAppleIcon() {
 }
 // ======== [1/4] END ========
 
-// ======== [2/4] 三大來源路線合併載入（瘦身防爆 Safari 5MB 限制） ========
+// ======== [2/4] 瘦身快取載入（自動清舊爆滿快取）與鍵盤渲染 ========
 async function loadAllDataFast() {
   try {
+    ['kmb_stops_v4', 'all_routes_v4', 'cache_kmb_stops', 'cache_kmb_routes'].forEach(k => localStorage.removeItem(k));
     const cRoutes = localStorage.getItem('all_routes_slim');
     const cStops = localStorage.getItem('kmb_stops_slim');
     if (cRoutes) { state.allRoutes = JSON.parse(cRoutes); renderKeypad(); }
@@ -70,12 +71,8 @@ async function loadAllDataFast() {
     safeFetch(`${API.KMB}/stop`)
   ]);
   const merged = [...mtrList];
-  if (kmbR.status === 'fulfilled' && kmbR.value.data) {
-    kmbR.value.data.forEach(r => merged.push({ op: 'KMB', route: r.route, bound: r.bound, service_type: r.service_type, dest_tc: r.dest_tc }));
-  }
-  if (ctbR.status === 'fulfilled' && ctbR.value.data) {
-    ctbR.value.data.forEach(r => merged.push({ op: 'CTB', route: r.route, orig_tc: r.orig_tc, dest_tc: r.dest_tc }));
-  }
+  if (kmbR.status === 'fulfilled' && kmbR.value.data) kmbR.value.data.forEach(r => merged.push({ op: 'KMB', route: r.route, bound: r.bound, service_type: r.service_type, dest_tc: r.dest_tc }));
+  if (ctbR.status === 'fulfilled' && ctbR.value.data) ctbR.value.data.forEach(r => merged.push({ op: 'CTB', route: r.route, orig_tc: r.orig_tc, dest_tc: r.dest_tc }));
   if (merged.length > mtrList.length) {
     state.allRoutes = merged;
     try { localStorage.setItem('all_routes_slim', JSON.stringify(merged)); } catch (e) {}
@@ -118,8 +115,7 @@ function renderEtaGrid(targetId, rows) {
 }
 // ======== [2/4] END ========
 
-
-// ======== [3/4] 同名車站合併、延遲載入 Google Map 與班次抓取 ========
+// ======== [3/4] 修復 Google Map 嵌入、同名站合併與班次抓取 ========
 function loadLeaflet() {
   return new Promise(resolve => {
     if (typeof L !== 'undefined') return resolve(true);
@@ -133,11 +129,9 @@ function loadLeaflet() {
 }
 
 function setGoogleMap(lat, lng) {
-  const gHost = 'maps.google' + '.com';
-  setTimeout(() => {
-    const frame = document.getElementById('gmap-frame');
-    if (frame) frame.src = `https://${gHost}/maps?q=${lat},${lng}&z=16&output=embed`;
-  }, 300);
+  const gHost = 'www.google' + '.com';
+  const frame = document.getElementById('gmap-frame');
+  if (frame) frame.src = `https://${gHost}/maps?q=${lat},${lng}&hl=zh-HK&z=16&output=embed`;
 }
 
 async function renderMaps(lat, lng) {
@@ -192,8 +186,6 @@ async function updateNearby(lat, lng) {
   if (state.groupedStops.length > 0) window.pickGroupedStop(0);
 }
 // ======== [3/4] END ========
-
-
 
 // ======== [4/4] 上方路線結果切換、方向調轉與手勢鎖定初始化 ========
 const $ = id => document.getElementById(id);
@@ -287,5 +279,4 @@ async function boot() {
 
 boot();
 // ======== [4/4] END ========
-
 
