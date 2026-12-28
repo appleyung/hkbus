@@ -397,8 +397,12 @@ function renderEtaList(sortedRoutes) {
     // 取得完整 stop ID（從 x.stop 欄位）
     const stopId = x.stop || '';
     
-    // 站名直接用 GitHub(hk-bus-crawling) 數據：name.zh 已包含月台號，如 "葵芳邨 (KW126)"
-    const ghName = ghStopNameMap[String(stopId).toUpperCase()] || x.stopName || stopId;
+    // 站名直接用 GitHub(hk-bus-crawling) 數據；月台編號由 Fandom wiki 對照表（source/pole_map.js）補全
+    const poleMap = window.POLE_MAP || {};
+    const poleCode = poleMap[String(stopId).toUpperCase()] || '';
+    let ghName = ghStopNameMap[String(stopId).toUpperCase()] || x.stopName || stopId;
+    // 如果 GitHub 站名未包含月台編號，用對照表補全
+    if (poleCode && !/\([A-Z]{2}\d{3}\)/.test(ghName)) ghName = `${ghName} (${poleCode})`;
     
     // 時間欄：第一個紅色、第二個灰色，分兩行顯示
     const timeLines = etas.slice(0, 2).map((m, i) => `<div><strong style="color:${i === 0 ? '#e31937' : '#6b7280'};">${m === 0 ? '即將抵達' : `${m}分鐘`}</strong></div>`);
@@ -415,7 +419,7 @@ function renderEtaList(sortedRoutes) {
         </div>
       </div>
       <div style="min-width:150px;text-align:left;">
-        <div style="color:#6b7280;font-size:0.8rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${ghName}</div>
+        <div style="color:#6b7280;font-size:0.8rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${ghName}">${ghName}</div>
         <div style="color:#059669;font-weight:700;font-size:0.85rem;margin-top:3px;">${fareText}</div>
       </div>
       <div style="text-align:right;white-space:nowrap;min-width:80px;line-height:1.35;font-size:0.78rem;">
