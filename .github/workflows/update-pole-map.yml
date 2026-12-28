@@ -1,0 +1,37 @@
+name: 每星期自動更新月台編號
+
+on:
+  schedule:
+    # 逢星期一香港時間朝早 08:00 執行 (UTC 00:00)
+    - cron: '0 0 * * 1'
+  # 加入呢行，方便你隨時喺 GitHub 網頁版手動撳掣測試
+  workflow_dispatch:
+
+# 授權俾 Action 可以自動 push 返更新上去你個 Repo
+permissions:
+  contents: write
+
+jobs:
+  update-data:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 1. 讀取專案檔案
+        uses: actions/checkout@v4
+
+      - name: 2. 設定 Python 環境
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 3. 執行抓取腳本
+        run: |
+          mkdir -p source
+          python fetch_pole_map.py
+
+      - name: 4. 檢查並自動 Commit 更新
+        run: |
+          git config --local user.email "github-actions[bot]@https://github.com"
+          git config --local user.name "github-actions[bot]"
+          git add source/pole_map.json
+          # 只有當數據真係有變動先至 commit，冇變就跳過
+          git diff --quiet && git diff --staged --quiet || (git commit -m "Auto-update pole_map.json" && git push)
