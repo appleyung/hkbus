@@ -1,10 +1,10 @@
-name: 每星期自動更新月台編號
+name: 每日自動更新月台編號
 
 on:
   schedule:
-    # 逢星期一香港時間朝早 08:00 執行 (UTC 00:00)
-    - cron: '0 0 * * 1'
-  # 加入呢行，方便你隨時喺 GitHub 網頁版手動撳掣測試
+    # 每日香港時間 (UTC+8) 凌晨 04:00 執行 (等同 UTC 20:00)
+    - cron: '0 20 * * *'
+  # 保留手動觸發按鈕，方便隨時喺 GitHub Actions 分頁測試
   workflow_dispatch:
 
 # 授權俾 Action 可以自動 push 返更新上去你個 Repo
