@@ -1,4 +1,4 @@
-<!-- ======== [1/1] HTML 緊湊版面、放大列表字體與路線詳情結構 ======== -->
+<!-- ======== [1/1] HTML 零閃爍固定鍵盤與 iPhone 17 完整可視版面 ======== -->
 <!DOCTYPE html>
 <html lang="zh-HK">
 <head>
@@ -12,62 +12,63 @@
     :root { --theme: #e31937; --bg: #f4f5f7; --card: #fff; --border: #e5e7eb; }
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, sans-serif; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
     body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior: none; background: var(--bg); color: #1f2937; display: flex; flex-direction: column; }
-    header { background: var(--theme); color: #fff; padding: calc(6px + env(safe-area-inset-top)) 10px 6px; display: flex; align-items: center; justify-content: center; gap: 6px; font-weight: 700; font-size: 0.92rem; flex-shrink: 0; }
-    .wrap { width: 100%; max-width: 402px; flex: 1; margin: 0 auto; padding: 8px; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+    header { background: var(--theme); color: #fff; padding: calc(5px + env(safe-area-inset-top)) 10px 5px; display: flex; align-items: center; justify-content: center; gap: 6px; font-weight: 700; font-size: 0.88rem; flex-shrink: 0; }
+    .wrap { width: 100%; max-width: 402px; flex: 1; min-height: 0; margin: 0 auto; padding: 6px; display: flex; flex-direction: column; gap: 6px; }
     @media (min-width: 768px) { body { position: static; overflow: auto; } .wrap { max-width: 1040px; display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 14px; padding: 14px; } }
-    .card { background: var(--card); border-radius: 12px; padding: 10px; box-shadow: 0 1px 3px rgba(0,0,0,0.06); width: 100%; }
-    .map-wrap { position: relative; height: 118px; width: 100%; margin: 5px 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); touch-action: pinch-zoom pan-x pan-y; background: #e5e7eb; }
+    .card { background: var(--card); border-radius: 12px; padding: 8px 10px; box-shadow: 0 1px 3px rgba(0,0,0,0.06); width: 100%; }
+    #top-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+    .map-wrap { position: relative; height: 96px; width: 100%; margin: 4px 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); touch-action: pinch-zoom pan-x pan-y; background: #e5e7eb; flex-shrink: 0; }
     @media (min-width: 768px) { .map-wrap { height: 225px; } }
     #osm-map, #gmap-frame { width: 100%; height: 100%; border: none; touch-action: auto; display: block; }
-    .eta-scroll { height: 225px; overflow-y: auto; overscroll-behavior: contain; margin-top: 5px; }
-    .eta-row { display: grid; grid-template-columns: 52px 1fr auto 38px 64px; gap: 5px; align-items: center; padding: 7px 2px; border-bottom: 1px solid #f3f4f6; font-size: 0.88rem; cursor: pointer; }
-    .eta-row:active { background: #fef2f2; }
-    .stop-item { padding: 7px 6px; border-bottom: 1px solid #f3f4f6; font-size: 0.86rem; cursor: pointer; display: flex; justify-content: space-between; align-items: center; }
+    .eta-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin-top: 4px; }
+    .eta-row { display: grid; grid-template-columns: 50px 1fr auto 38px 62px; gap: 4px; align-items: center; padding: 6px 2px; border-bottom: 1px solid #f3f4f6; font-size: 0.86rem; cursor: pointer; }
+    .stop-item { padding: 6px; border-bottom: 1px solid #f3f4f6; font-size: 0.84rem; cursor: pointer; display: flex; justify-content: space-between; align-items: center; }
     .stop-item.active { background: #fef2f2; border-left: 3px solid var(--theme); font-weight: 700; }
-    .badge { font-size: 0.68rem; font-weight: 800; padding: 2px 4px; border-radius: 4px; text-align: center; color: #fff; }
+    .badge { font-size: 0.66rem; font-weight: 800; padding: 2px 4px; border-radius: 4px; text-align: center; color: #fff; }
     .b-KMB { background: #e31937; } .b-CTB { background: #d97706; } .b-MTR { background: #1d4ed8; }
-    .route-bar { display: flex; justify-content: space-between; align-items: center; border: 2px solid var(--theme); border-radius: 10px; padding: 6px 10px; font-size: 1.15rem; font-weight: 800; }
-    .kmb-pad { display: grid; grid-template-columns: 3fr 2fr; gap: 6px; margin-top: 7px; }
-    .num-grid, .alpha-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
-    .alpha-grid { max-height: 190px; overflow-y: auto; overscroll-behavior: contain; }
-    .key-btn { padding: 10px 0; border: 1px solid var(--border); border-radius: 8px; background: #f9fafb; font-weight: 800; font-size: 1.05rem; cursor: pointer; }
+    #keypad-card { flex-shrink: 0; }
+    .route-bar { display: flex; justify-content: space-between; align-items: center; border: 2px solid var(--theme); border-radius: 10px; padding: 5px 10px; font-size: 1.1rem; font-weight: 800; }
+    .kmb-pad { display: grid; grid-template-columns: 3fr 2fr; gap: 6px; margin-top: 6px; }
+    .num-grid, .alpha-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+    .alpha-grid { max-height: 176px; overflow-y: auto; overscroll-behavior: contain; }
+    .key-btn { padding: 9px 0; border: 1px solid var(--border); border-radius: 8px; background: #f9fafb; font-weight: 800; font-size: 1rem; cursor: pointer; }
     .key-btn:disabled { opacity: 0.22; cursor: not-allowed; }
-    select { width: 100%; padding: 6px; border: 1px solid var(--border); border-radius: 6px; font-size: 0.86rem; background: #fff; }
-    .btn { padding: 5px 9px; border: 1px solid var(--border); border-radius: 6px; background: #fff; cursor: pointer; font-size: 0.78rem; font-weight: 700; white-space: nowrap; }
+    select { width: 100%; padding: 5px; border: 1px solid var(--border); border-radius: 6px; font-size: 0.84rem; background: #fff; }
+    .btn { padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: #fff; cursor: pointer; font-size: 0.76rem; font-weight: 700; white-space: nowrap; }
     .hidden { display: none !important; }
   </style>
 </head>
 <body>
   <header>
-    <svg width="20" height="20" viewBox="0 0 100 100" xmlns="http://w3.org"><rect width="100" height="100" rx="22" fill="#fff" fill-opacity="0.2"/><rect x="22" y="18" width="56" height="54" rx="10" fill="#fff"/><rect x="28" y="26" width="44" height="22" rx="4" fill="#1f2937"/><circle cx="34" cy="61" r="5" fill="#1f2937"/><circle cx="66" cy="61" r="5" fill="#1f2937"/></svg>
+    <svg width="18" height="18" viewBox="0 0 100 100" xmlns="http://w3.org"><rect width="100" height="100" rx="22" fill="#fff" fill-opacity="0.2"/><rect x="22" y="18" width="56" height="54" rx="10" fill="#fff"/><rect x="28" y="26" width="44" height="22" rx="4" fill="#1f2937"/><circle cx="34" cy="61" r="5" fill="#1f2937"/><circle cx="66" cy="61" r="5" fill="#1f2937"/></svg>
     <span>香港實時巴士查詢</span>
   </header>
   <main class="wrap">
     <section class="card" id="top-panel">
-      <div id="nearby-view">
-        <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.86rem;">
+      <div id="nearby-view" style="display:flex;flex-direction:column;height:100%;min-height:0;">
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.84rem;flex-shrink:0;">
           <strong>📍 附近巴士 (三巴合併)</strong>
           <div><button id="toggle-map-btn" class="btn">切換街道圖</button> <button id="locate-btn" class="btn">定位</button></div>
         </div>
         <div class="map-wrap"><div id="osm-map" class="hidden"></div><iframe id="gmap-frame"></iframe></div>
-        <select id="nearby-stop-select"><option>正在定位附近巴士站...</option></select>
+        <select id="nearby-stop-select" style="flex-shrink:0;"><option>正在定位附近巴士站...</option></select>
         <div id="nearby-eta-list" class="eta-scroll"></div>
       </div>
-      <div id="route-view" class="hidden">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
-          <strong id="route-view-title" style="color:var(--theme);font-size:1rem;">路線詳情</strong>
+      <div id="route-view" class="hidden" style="display:flex;flex-direction:column;height:100%;min-height:0;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;flex-shrink:0;">
+          <strong id="route-view-title" style="color:var(--theme);font-size:0.95rem;">路線詳情</strong>
           <div><button id="tab-stops-btn" class="btn">沿線車站</button> <button id="tab-info-btn" class="btn">頭尾班車</button> <button id="back-nearby-btn" class="btn">← 返回</button></div>
         </div>
-        <div style="display:flex;gap:5px;margin-bottom:5px;">
+        <div style="display:flex;gap:4px;margin-bottom:4px;flex-shrink:0;">
           <select id="dir-select"></select>
           <button id="flip-dir-btn" class="btn">⇅ 調轉</button>
         </div>
-        <div id="next-3-box" style="background:#fff5f5;border:1px solid #fecaca;border-radius:8px;padding:6px 8px;margin-bottom:5px;font-size:0.84rem;"></div>
-        <div id="route-stops-list" class="eta-scroll" style="height:185px;"></div>
-        <div id="route-sched-box" class="eta-scroll hidden" style="height:185px;font-size:0.84rem;line-height:1.55;padding:4px;"></div>
+        <div id="next-3-box" style="background:#fff5f5;border:1px solid #fecaca;border-radius:8px;padding:5px 8px;margin-bottom:4px;font-size:0.82rem;flex-shrink:0;"></div>
+        <div id="route-stops-list" class="eta-scroll"></div>
+        <div id="route-sched-box" class="eta-scroll hidden" style="font-size:0.84rem;line-height:1.5;padding:4px;"></div>
       </div>
     </section>
-    <section class="card">
+    <section class="card" id="keypad-card">
       <div class="route-bar">
         <span id="typed-route" style="color:#9ca3af;">輸入路線號碼</span>
         <div><button id="clear-btn" class="btn">清除</button> <button id="back-btn" class="btn">⌫ 退格</button></div>
@@ -75,7 +76,7 @@
       <div class="kmb-pad"><div class="num-grid" id="num-pad"></div><div class="alpha-grid" id="alpha-pad"></div></div>
     </section>
   </main>
-  <script src="app.js?v=20260108"></script>
+  <script src="app.js?v=20260109"></script>
 </body>
 </html>
 <!-- ======== [1/1] END ======== -->
