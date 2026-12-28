@@ -85,6 +85,10 @@ function fmtKmbStop(rawName, id) {
   // 移除站名中已有的括號編號，避免重複
   let clean = String(rawName || '').replace(/\s*\([A-Z]{2}\d{3}\)/g, '').trim();
   if (!clean && id) clean = String(id);
+  // 月台編號：優先用 Fandom wiki 對照表（source/pole_map.js），再 fallback 舊邏輯
+  const poleMap = window.POLE_MAP || {};
+  const code = id ? (poleMap[String(id).toUpperCase()] || '') : '';
+  if (code) return `${clean} (${code})`;
   const tag = getStopTag(rawName, id);
   return tag ? `${clean} ${tag}` : clean;
 }
@@ -454,6 +458,10 @@ async function updateNearby(lat, lng) {
   // 加入「全部」選項作為第0項
   const allOption = state.nearStops.length > 0 ? `<option value="ALL">0. 全部附近站 (${state.nearStops.length}個)</option>` : '';
   sel.innerHTML = allOption + state.nearStops.map((s, i) => `<option value="${s.stop}">${i + 1}. ${fmtKmbStop(s.name_tc, s.stop)} - ${s.dist}米</option>`).join('') || '<option>350米內無九巴站</option>';
+  // 確保月台編號對照表已載入後重新渲染 dropdown（首次載入時 POLE_MAP 可能未就緒）
+  if (Object.keys(window.POLE_MAP || {}).length === 0) {
+    loadStopPoleMap().then(() => updateNearby(lat, lng)).catch(() => {});
+  }
   if (state.map) {
     state.markers.forEach(m => state.map.removeLayer(m));
     state.markers = [L.circleMarker([lat, lng], { radius: 7, color: '#2563eb', fillOpacity: 0.9 }).addTo(state.map)];
