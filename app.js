@@ -239,75 +239,15 @@ function getPoleNumber(stopId, stopName) {
   return '';
 }
 
+// pickNearbyStop 而家只係用嚟高亮地圖 marker，ETA 已經由 loadAllNearbyEtas() 載入
 window.pickNearbyStop = async idx => {
   const s = state.nearStops[idx];
   if (!s) return;
   document.getElementById('nearby-stop-select').value = s.stop;
   updateGoogleMapFrame(s.lat, s.long);
+  // ETA 已經由 loadAllNearbyEtas() 載入，唔需要再 fetch
   
-  // 獲取站柱編號（如果有）
-  const poleNum = getPoleNumber(s.stop, s.name_tc);
-  const tag = poleNum ? `[${poleNum}]` : getStopTag(s.name_tc, s.stop);
-  
-  // 顯示車資資料
-  updateFareDisplay();
-  
-  const res = await safeFetch(`${API.KMB}/stop-eta/${s.stop}`);
-  const now = Date.now();
-  
-  // 按路線分組，每種路線取前兩個時間
-  const routeMap = {};
-  (res.data || []).filter(x => x.eta).forEach(x => {
-    const mins = Math.max(0, Math.round((new Date(x.eta) - now) / 60000));
-    if (!routeMap[x.route]) {
-      routeMap[x.route] = { ...x, mins, etas: [mins] };
-    } else if (routeMap[x.route].etas.length < 2) {
-      routeMap[x.route].etas.push(mins);
-      routeMap[x.route].etas.sort((a, b) => a - b);
-      routeMap[x.route].mins = routeMap[x.route].etas[0];
-    }
-  });
-  
-  // 排序：按時間升冪
-  const sortedRoutes = Object.values(routeMap).sort((a, b) => a.mins - b.mins);
-  
-  // 兩行顯示格式：第一行路線+目的地+站柱編號+兩個時間，第二行公司+三個價錢
-  document.getElementById('nearby-eta-list').innerHTML = sortedRoutes.slice(0, 8).map(x => {
-    const etas = x.etas || [x.mins];
-    const timeText1 = etas[0] === 0 ? '即將抵達' : `${etas[0]}分鐘`;
-    const timeText2 = etas.length > 1 ? (etas[1] === 0 ? '即將抵達' : `${etas[1]}分鐘`) : '';
-    
-    // 取得巴士公司資訊（從路線編號判斷）
-    const operators = [];
-    if (/^[1-9]/.test(x.route)) operators.push('KMB');
-    if (['A','E','N','S'].some(p => x.route.startsWith(p))) operators.push('CTB');
-    
-    // 取得車資資料（成人、小童、長者）
-    const fareData = state.fareMap[x.route];
-    let fareText = '$?';
-    if (fareData && typeof fareData === 'object') {
-      const adult = fareData.adult || fareData.Adult || '?';
-      const child = fareData.child || fareData.Child || '?';
-      const senior = fareData.senior || fareData.Senior || '?';
-      fareText = `$${adult}/$${child}/$${senior}`;
-    } else if (fareData) {
-      fareText = `$${fareData}`;
-    }
-    
-    return `<div style="padding:6px 0;border-bottom:1px solid #f3f4f6;">
-      <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.85rem;margin-bottom:2px;">
-        <span><strong style="color:#e31937;">${x.route}</strong> 往 ${x.dest_tc} ${tag ? `<span style="color:#6b7280;font-size:0.75rem;">${tag}</span>` : ''}</span>
-        <div style="text-align:right;white-space:nowrap;margin-left:6px;">
-          <strong style="color:#e31937;">${timeText1}</strong>
-          ${timeText2 ? `<br><span style="color:#6b7280;font-size:0.75rem;">${timeText2}</span>` : ''}
-        </div>
-      </div>
-      <div style="display:flex;gap:4px;font-size:0.7rem;color:#6b7280;align-items:center;">
-        ${operators.map(op => `<span class="operator-badge op-${op.toLowerCase()}">${op}</span>`).join('')}
-        <span style="margin-left:auto;color:#059669;font-weight:700;">${fareText}</span>
-      </div>
-    </div>`;
-  }).join('') || '<p style="color:#6b7280;font-size:0.78rem;padding:4px 0;">此站暫無班次</p>';
+  // ETA 已經由 loadAllNearbyEtas() 載入，呢度唔需要再做嘢
 };
 
 // 更新車資顯示
@@ -343,6 +283,88 @@ function updateFareDisplay() {
   }
 }
 
+// 載入所有附近站嘅 ETA，按時間排序
+async function loadAllNearbyEtas() {
+  if (state.nearStops.length === 0) {
+    document.getElementById('nearby-eta-list').innerHTML = '<p style="color:#6b7280;font-size:0.78rem;padding:4px 0;">350米內無巴士站</p>';
+    return;
+  }
+  
+  // 平行載入所有站嘅 ETA
+  const etaPromises = state.nearStops.map(async (stop, idx) => {
+    try {
+      const res = await safeFetch(`${API.KMB}/stop-eta/${stop.stop}`);
+      return { stopIdx: idx, stopName: stop.name_tc, data: res.data || [] };
+    } catch (e) {
+      console.warn(`無法載入站點 ${stop.stop} 嘅 ETA:`, e);
+      return { stopIdx: idx, stopName: stop.name_tc, data: [] };
+    }
+  });
+  
+  const allEtas = await Promise.all(etaPromises);
+  
+  // 合併所有 ETA，按時間排序
+  const mergedRoutes = {};
+  allEtas.forEach(({ stopIdx, stopName, data }) => {
+    data.filter(x => x.eta).forEach(x => {
+      const mins = Math.max(0, Math.round((new Date(x.eta) - Date.now()) / 60000));
+      const key = `${x.route}_${stopIdx}`; // 用 route+stopIdx 做 unique key
+      
+      if (!mergedRoutes[key]) {
+        mergedRoutes[key] = { ...x, mins, stopName, etas: [mins] };
+      } else if (mergedRoutes[key].etas.length < 2) {
+        mergedRoutes[key].etas.push(mins);
+        mergedRoutes[key].etas.sort((a, b) => a - b);
+        mergedRoutes[key].mins = mergedRoutes[key].etas[0];
+      }
+    });
+  });
+  
+  // 按第一個時間排序
+  const sortedRoutes = Object.values(mergedRoutes).sort((a, b) => a.mins - b.mins);
+  
+  renderEtaList(sortedRoutes.slice(0, 20)); // 顯示最多20條路線
+}
+
+function renderEtaList(sortedRoutes) {
+  document.getElementById('nearby-eta-list').innerHTML = sortedRoutes.map(x => {
+    const etas = x.etas || [x.mins];
+    const timeText1 = etas[0] === 0 ? '即將抵達' : `${etas[0]}分鐘`;
+    const timeText2 = etas.length > 1 ? (etas[1] === 0 ? '即將抵達' : `${etas[1]}分鐘`) : '';
+    
+    // 取得巴士公司資訊
+    const operators = [];
+    if (/^[1-9]/.test(x.route)) operators.push('KMB');
+    if (['A','E','N','S'].some(p => x.route.startsWith(p))) operators.push('CTB');
+    
+    // 取得車資資料
+    const fareData = state.fareMap[x.route];
+    let fareText = '$?';
+    if (fareData && typeof fareData === 'object') {
+      const adult = fareData.adult || fareData.Adult || '?';
+      const child = fareData.child || fareData.Child || '?';
+      const senior = fareData.senior || fareData.Senior || '?';
+      fareText = `$${adult}/$${child}/$${senior}`;
+    } else if (fareData) {
+      fareText = `$${fareData}`;
+    }
+    
+    return `<div style="padding:6px 0;border-bottom:1px solid #f3f4f6;">
+      <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.85rem;margin-bottom:2px;">
+        <span><strong style="color:#e31937;">${x.route}</strong> 往 ${x.dest_tc} <span style="color:#6b7280;font-size:0.7rem;">(${x.stopName})</span></span>
+        <div style="text-align:right;white-space:nowrap;margin-left:6px;">
+          <strong style="color:#e31937;">${timeText1}</strong>
+          ${timeText2 ? `<br><span style="color:#6b7280;font-size:0.75rem;">${timeText2}</span>` : ''}
+        </div>
+      </div>
+      <div style="display:flex;gap:4px;font-size:0.7rem;color:#6b7280;align-items:center;">
+        ${operators.map(op => `<span class="operator-badge op-${op.toLowerCase()}">${op}</span>`).join('')}
+        <span style="margin-left:auto;color:#059669;font-weight:700;">${fareText}</span>
+      </div>
+    </div>`;
+  }).join('') || '<p style="color:#6b7280;font-size:0.78rem;padding:4px 0;">此站暫無班次</p>';
+}
+
 async function updateNearby(lat, lng) {
   await renderMaps(lat, lng);
   const rad = Math.PI / 180;
@@ -362,7 +384,8 @@ async function updateNearby(lat, lng) {
       state.markers.push(mk);
     });
   }
-  if (state.nearStops.length > 0) window.pickNearbyStop(0);
+  // 載入所有附近站嘅 ETA
+  await loadAllNearbyEtas();
 }
 // ======== [3/4] END ========
 // ======== [4/4] 合併路線查詢、最快班次排序與手勢鎖定初始化 ========
