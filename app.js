@@ -106,6 +106,13 @@ async function safeFetch(url, opt = {}) {
   } catch (e) { clearTimeout(tid); throw e; }
 }
 
+// 車資本地快照：fetch_pole_map.py 一併產生 source/fare_map.js（window.FARE_MAP）
+function applyFareSnapshot() {
+  const snap = window.FARE_MAP;
+  if (!snap || Object.keys(state.fareMap).length > 0) return;
+  state.fareMap = snap;
+}
+
 function initAppleIcon() {
   const svg = `<svg xmlns="http://w3.org" width="180" height="180" viewBox="0 0 100 100"><rect width="100" height="100" fill="#e31937"/><rect x="22" y="18" width="56" height="54" rx="10" fill="#fff"/><rect x="28" y="26" width="44" height="22" rx="4" fill="#1f2937"/><circle cx="34" cy="61" r="5" fill="#1f2937"/><circle cx="66" cy="61" r="5" fill="#1f2937"/></svg>`;
   const img = new Image();
@@ -424,7 +431,7 @@ function renderEtaList(sortedRoutes) {
           <span class="operator-badge" style="background:${hasMTR ? '#dbeafe' : '#f3f4f6'};color:${hasMTR ? '#1e40af' : '#9ca3af'};border:1px solid ${hasMTR ? '#93c5fd' : '#d1d5db'};">MTR</span>
         </div>
       </div>
-      <div style="min-width:150px;text-align:left;">
+      <div style="min-width:150px;text-align:left;padding-left:3em;">
         <div style="color:#6b7280;font-size:0.8rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${ghName}">${ghName}</div>
         <div style="color:#059669;font-weight:700;font-size:0.85rem;margin-top:3px;">${fareText}</div>
       </div>
@@ -556,7 +563,8 @@ async function boot() {
   // 載入站名對照表（從 hk-bus-crawling，含月台號）
   loadStopPoleMap().catch(err => console.warn('站名對照表載入失敗:', err));
   
-  // 載入路線車資資料（運輸署開放數據；失敗則 fallback 去 hk-bus-crawling）
+  // 載入路線車資資料：先用本地快照（即時），再背景更新官方數據
+  applyFareSnapshot();
   loadFareData().then(() => {
     if (Object.keys(state.fareMap).length === 0) return loadFareDataFallback();
   }).catch(err => console.warn('車資資料載入失敗:', err));

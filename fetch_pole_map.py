@@ -63,6 +63,23 @@ def parse_pole_map(wikitext):
     return mapping
 
 
+def fetch_fare_map():
+    """由運輸署開放數據 JSON_BUS.json（官方車資）建立 {路線: 全程車資}。"""
+    url = "https://static.data.gov.hk/td/routes-fares-geojson/JSON_BUS.json"
+    req = urllib.request.Request(url, headers={"User-Agent": "hkbus-pole-map/1.0"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        raw = r.read().decode("utf-8-sig")  # 移除 BOM
+    data = json.loads(raw)
+    fare_map = {}
+    for feat in data.get("features", []):
+        props = feat.get("properties") or {}
+        route = props.get("routeNameC") or props.get("routeNameS") or props.get("routeNameE")
+        fare = props.get("fullFare")
+        if route and fare is not None and route not in fare_map:
+            fare_map[route] = fare
+    return fare_map
+
+
 def main():
     titles = [PAGE_PREFIX + L for L in LETTERS]
     pages = fetch_wikitext(titles)
@@ -78,6 +95,14 @@ def main():
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(combined, f, ensure_ascii=False)
     print("已輸出", out_path, "共", len(combined), "個對照", file=sys.stderr)
+
+    # 車資快照（官方 JSON_BUS.json）
+    fare_map = fetch_fare_map()
+    with open("source/fare_map.js", "w", encoding="utf-8") as f:
+        f.write("// 由 fetch_pole_map.py 由運輸署開放數據 JSON_BUS.json 產生，勿手動編輯\nwindow.FARE_MAP = ")
+        json.dump(fare_map, f, ensure_ascii=False)
+        f.write(";\n")
+    print("已輸出 source/fare_map.js 共", len(fare_map), "條路線車資", file=sys.stderr)
 
 
 if __name__ == "__main__":
