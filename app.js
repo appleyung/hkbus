@@ -1,4 +1,4 @@
-// ======== [1/4] 全域狀態、真實站牌編號解析與極速快取 ========
+// ======== [1/4] 全域狀態（預設 Google Map）、編號提取與極速快取 ========
 const state = {
   typed: '',
   allRoutes: [],
@@ -6,10 +6,10 @@ const state = {
   kmbStopsMap: {},
   ctbStops: {},
   mtrStops: [],
-  nearStops: [],
+  groupedStops: [],
   map: null,
   markers: [],
-  useGoogleMap: false
+  useGoogleMap: true
 };
 
 const API = {
@@ -23,10 +23,8 @@ function extractRealPole(rawName) {
   return m ? m[1] : '';
 }
 
-function formatStopDisplay(rawName) {
-  const pole = extractRealPole(rawName);
-  const clean = String(rawName || '').replace(/\s*\([A-Z]{2}\d{3}\)/, '').trim();
-  return pole ? `${clean} (${pole})` : clean;
+function cleanStopName(rawName) {
+  return String(rawName || '').replace(/\s*\([A-Z]{2}\d{3}\)/, '').trim();
 }
 
 async function safeFetch(url, opt = {}) {
@@ -53,7 +51,8 @@ function initAppleIcon() {
 }
 // ======== [1/4] END ========
 
-// ======== [2/4] 三大來源路線自動合併載入與放大鍵盤渲染 ========
+
+// ======== [2/4] 三大來源路線合併載入與鍵盤／表格式渲染 ========
 async function loadAllDataFast() {
   const cRoutes = localStorage.getItem('all_routes_v4');
   const cStops = localStorage.getItem('kmb_stops_v4');
@@ -114,7 +113,8 @@ function renderEtaGrid(targetId, rows) {
 }
 // ======== [2/4] END ========
 
-// ======== [3/4] 雙地圖切換與附近車站三巴合併班次 ========
+
+// ======== [3/4] 同名車站合併、延遲載入 Google Map 與班次抓取 ========
 function loadLeaflet() {
   return new Promise(resolve => {
     if (typeof L !== 'undefined') return resolve(true);
@@ -129,7 +129,10 @@ function loadLeaflet() {
 
 function setGoogleMap(lat, lng) {
   const gHost = 'maps.google' + '.com';
-  document.getElementById('gmap-frame').src = `https://${gHost}/maps?q=${lat},${lng}&z=16&output=embed`;
+  setTimeout(() => {
+    const frame = document.getElementById('gmap-frame');
+    if (frame) frame.src = `https://${gHost}/maps?q=${lat},${lng}&z=16&output=embed`;
+  }, 300);
 }
 
 async function renderMaps(lat, lng) {
@@ -140,47 +143,52 @@ async function renderMaps(lat, lng) {
     L.tileLayer('https://' + 'tile.openstreetmap' + '.org/{z}/{x}/{y}.png').addTo(state.map);
     state.map.on('click', e => updateNearby(e.latlng.lat, e.latlng.lng));
   } else { state.map.setView([lat, lng], 16); }
-  setTimeout(() => state.map.invalidateSize(), 200);
 }
 
-window.pickNearbyStop = async idx => {
-  const s = state.nearStops[idx];
-  if (!s) return;
-  document.getElementById('nearby-stop-select').value = s.stop;
-  setGoogleMap(s.lat, s.long);
-  const pole = extractRealPole(s.name_tc);
-  const stopClean = String(s.name_tc).replace(/\s*\([A-Z]{2}\d{3}\)/, '').trim();
-  const res = await safeFetch(`${API.KMB}/stop-eta/${s.stop}`);
+window.pickGroupedStop = async idx => {
+  const grp = state.groupedStops[idx];
+  if (!grp) return;
+  document.getElementById('nearby-stop-select').selectedIndex = idx;
+  setGoogleMap(grp.lat, grp.long);
   const now = Date.now();
-  const rows = (res.data || []).filter(x => x.eta).map(x => ({
-    route: x.route, dest: x.dest_tc, stop: stopClean, pole, op: 'KMB',
-    mins: Math.max(0, Math.round((new Date(x.eta) - now) / 60000))
-  })).sort((a, b) => a.mins - b.mins);
-  renderEtaGrid('nearby-eta-list', rows);
+  const results = await Promise.allSettled(grp.bays.map(b => safeFetch(`${API.KMB}/stop-eta/${b.stop}`)));
+  const mergedRows = [];
+  results.forEach((r, bIdx) => {
+    if (r.status !== 'fulfilled' || !r.value.data) return;
+    const pole = extractRealPole(grp.bays[bIdx].name_tc);
+    r.value.data.filter(x => x.eta).forEach(x => {
+      mergedRows.push({
+        route: x.route, dest: x.dest_tc, stop: grp.cleanName, pole, op: 'KMB',
+        mins: Math.max(0, Math.round((new Date(x.eta) - now) / 60000))
+      });
+    });
+  });
+  mergedRows.sort((a, b) => a.mins - b.mins);
+  renderEtaGrid('nearby-eta-list', mergedRows);
 };
 
 async function updateNearby(lat, lng) {
   await renderMaps(lat, lng);
   const rad = Math.PI / 180;
-  state.nearStops = state.kmbStopsList.map(s => {
+  const rawNear = state.kmbStopsList.map(s => {
     const dLat = (parseFloat(s.lat) - lat) * rad, dLon = (parseFloat(s.long) - lng) * rad;
     const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat * rad) * Math.cos(parseFloat(s.lat) * rad) * Math.sin(dLon / 2) ** 2;
     return { ...s, dist: Math.round(6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))) };
   }).filter(s => s.dist <= 350).sort((a, b) => a.dist - b.dist);
+  const mapGroup = new Map();
+  rawNear.forEach(s => {
+    const clean = cleanStopName(s.name_tc);
+    if (!mapGroup.has(clean)) mapGroup.set(clean, { cleanName: clean, lat: s.lat, long: s.long, minDist: s.dist, bays: [] });
+    mapGroup.get(clean).bays.push(s);
+  });
+  state.groupedStops = Array.from(mapGroup.values());
   const sel = document.getElementById('nearby-stop-select');
-  sel.innerHTML = state.nearStops.map((s, i) => `<option value="${s.stop}">${i + 1}. ${formatStopDisplay(s.name_tc)} - ${s.dist}米</option>`).join('') || '<option>350米內無巴士站</option>';
-  if (state.map) {
-    state.markers.forEach(m => state.map.removeLayer(m));
-    state.markers = [L.circleMarker([lat, lng], { radius: 7, color: '#2563eb', fillOpacity: 0.9 }).addTo(state.map)];
-    state.nearStops.forEach((s, i) => {
-      const mk = L.marker([parseFloat(s.lat), parseFloat(s.long)]).addTo(state.map);
-      mk.on('click', () => window.pickNearbyStop(i));
-      state.markers.push(mk);
-    });
-  }
-  if (state.nearStops.length > 0) window.pickNearbyStop(0);
+  sel.innerHTML = state.groupedStops.map((g, i) => `<option value="${i}">${i + 1}. ${g.cleanName} (${g.bays.length}個站位) - ${g.minDist}米</option>`).join('') || '<option>350米內無巴士站</option>';
+  if (state.groupedStops.length > 0) window.pickGroupedStop(0);
 }
 // ======== [3/4] END ========
+
+
 
 // ======== [4/4] 上方路線結果切換、方向調轉與手勢鎖定初始化 ========
 const $ = id => document.getElementById(id);
@@ -218,7 +226,7 @@ async function loadRouteStops() {
   let stops = [];
   if (op === 'KMB') {
     const res = await safeFetch(`${API.KMB}/route-stop/${rt}/${dirVal === 'O' ? 'outbound' : 'inbound'}/1`);
-    stops = (res.data || []).map(s => ({ id: s.stop, raw: state.kmbStopsMap[s.stop] || s.stop, name: `${s.seq}. ${formatStopDisplay(state.kmbStopsMap[s.stop] || s.stop)}` }));
+    stops = (res.data || []).map(s => { const raw = state.kmbStopsMap[s.stop] || s.stop; const p = extractRealPole(raw); return { id: s.stop, raw, name: `${s.seq}. ${cleanStopName(raw)}${p ? ' (' + p + ')' : ''}` }; });
   } else if (op === 'CTB') {
     const res = await safeFetch(`${API.CTB}/route-stop/ctb/${rt}/${dirVal}`);
     stops = await Promise.all((res.data || []).map(async s => {
@@ -239,8 +247,7 @@ async function loadRouteEta() {
   const stopEl = $('stop-select'), stopId = stopEl.value;
   if (!rt || !stopId) return;
   const rawName = stopEl.options[stopEl.selectedIndex]?.dataset.raw || '';
-  const pole = extractRealPole(rawName), cleanStop = rawName.replace(/\s*\([A-Z]{2}\d{3}\)/, '').trim();
-  const now = Date.now();
+  const pole = extractRealPole(rawName), cleanStop = cleanStopName(rawName), now = Date.now();
   let rows = [];
   if (op === 'KMB') {
     const r = await safeFetch(`${API.KMB}/eta/${stopId}/${rt}/1`);
@@ -260,14 +267,14 @@ async function boot() {
   initAppleIcon(); renderKeypad();
   document.addEventListener('gesturestart', e => e.preventDefault());
   document.body.addEventListener('touchmove', e => { if (!e.target.closest('.eta-scroll, .alpha-grid, .map-wrap')) e.preventDefault(); }, { passive: false });
-  $('toggle-map-btn').onclick = () => { state.useGoogleMap = !state.useGoogleMap; $('osm-map').classList.toggle('hidden', state.useGoogleMap); $('gmap-frame').classList.toggle('hidden', !state.useGoogleMap); $('toggle-map-btn').textContent = state.useGoogleMap ? '切換街道圖' : '切換 Google Map'; };
+  $('toggle-map-btn').onclick = () => { state.useGoogleMap = !state.useGoogleMap; $('osm-map').classList.toggle('hidden', state.useGoogleMap); $('gmap-frame').classList.toggle('hidden', !state.useGoogleMap); $('toggle-map-btn').textContent = state.useGoogleMap ? '切換街道圖' : '切換 Google Map'; if (!state.useGoogleMap && state.map) setTimeout(() => state.map.invalidateSize(), 200); };
   $('clear-btn').onclick = () => { state.typed = ''; renderKeypad(); showTopMode('NEARBY'); };
   $('back-nearby-btn').onclick = () => { state.typed = ''; renderKeypad(); showTopMode('NEARBY'); };
   $('back-btn').onclick = () => { state.typed = state.typed.slice(0, -1); renderKeypad(); if (!state.typed) showTopMode('NEARBY'); };
   $('flip-dir-btn').onclick = () => { const el = $('dir-select'); if (el.options.length > 1) { el.selectedIndex = (el.selectedIndex + 1) % el.options.length; loadRouteStops(); } };
   $('dir-select').onchange = loadRouteStops;
   $('stop-select').onchange = loadRouteEta;
-  $('nearby-stop-select').onchange = e => window.pickNearbyStop(e.target.selectedIndex);
+  $('nearby-stop-select').onchange = e => window.pickGroupedStop(e.target.selectedIndex);
   $('locate-btn').onclick = () => navigator.geolocation.getCurrentPosition(p => updateNearby(p.coords.latitude, p.coords.longitude), () => updateNearby(22.3822, 114.1884));
   await loadAllDataFast();
   $('locate-btn').click();
@@ -275,4 +282,5 @@ async function boot() {
 
 boot();
 // ======== [4/4] END ========
+
 
