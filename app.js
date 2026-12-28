@@ -51,16 +51,17 @@ function initAppleIcon() {
 }
 // ======== [1/4] END ========
 
-
-// ======== [2/4] 三大來源路線合併載入與鍵盤／表格式渲染 ========
+// ======== [2/4] 三大來源路線合併載入（瘦身防爆 Safari 5MB 限制） ========
 async function loadAllDataFast() {
-  const cRoutes = localStorage.getItem('all_routes_v4');
-  const cStops = localStorage.getItem('kmb_stops_v4');
-  if (cRoutes) { state.allRoutes = JSON.parse(cRoutes); renderKeypad(); }
-  if (cStops) {
-    state.kmbStopsList = JSON.parse(cStops);
-    state.kmbStopsList.forEach(s => { state.kmbStopsMap[s.stop] = s.name_tc; });
-  }
+  try {
+    const cRoutes = localStorage.getItem('all_routes_slim');
+    const cStops = localStorage.getItem('kmb_stops_slim');
+    if (cRoutes) { state.allRoutes = JSON.parse(cRoutes); renderKeypad(); }
+    if (cStops) {
+      state.kmbStopsList = JSON.parse(cStops);
+      state.kmbStopsList.forEach(s => { state.kmbStopsMap[s.stop] = s.name_tc; });
+    }
+  } catch (e) {}
   const mtrList = ['506','K12','K14','K17','K18','K51','K51A','K52','K52A','K53','K54','K58','K65','K66','K68','K73','K74','K75A','K76']
     .map(r => ({ op: 'MTR', route: r, orig_tc: '港鐵接駁巴士', dest_tc: '' }));
   const [kmbR, ctbR, kmbS] = await Promise.allSettled([
@@ -69,16 +70,20 @@ async function loadAllDataFast() {
     safeFetch(`${API.KMB}/stop`)
   ]);
   const merged = [...mtrList];
-  if (kmbR.status === 'fulfilled' && kmbR.value.data) kmbR.value.data.forEach(r => merged.push({ ...r, op: 'KMB' }));
-  if (ctbR.status === 'fulfilled' && ctbR.value.data) ctbR.value.data.forEach(r => merged.push({ ...r, op: 'CTB' }));
+  if (kmbR.status === 'fulfilled' && kmbR.value.data) {
+    kmbR.value.data.forEach(r => merged.push({ op: 'KMB', route: r.route, bound: r.bound, service_type: r.service_type, dest_tc: r.dest_tc }));
+  }
+  if (ctbR.status === 'fulfilled' && ctbR.value.data) {
+    ctbR.value.data.forEach(r => merged.push({ op: 'CTB', route: r.route, orig_tc: r.orig_tc, dest_tc: r.dest_tc }));
+  }
   if (merged.length > mtrList.length) {
     state.allRoutes = merged;
-    localStorage.setItem('all_routes_v4', JSON.stringify(merged));
+    try { localStorage.setItem('all_routes_slim', JSON.stringify(merged)); } catch (e) {}
     renderKeypad();
   }
   if (kmbS.status === 'fulfilled' && kmbS.value.data) {
-    state.kmbStopsList = kmbS.value.data;
-    localStorage.setItem('kmb_stops_v4', JSON.stringify(state.kmbStopsList));
+    state.kmbStopsList = kmbS.value.data.map(s => ({ stop: s.stop, name_tc: s.name_tc, lat: s.lat, long: s.long }));
+    try { localStorage.setItem('kmb_stops_slim', JSON.stringify(state.kmbStopsList)); } catch (e) {}
     state.kmbStopsList.forEach(s => { state.kmbStopsMap[s.stop] = s.name_tc; });
   }
 }
