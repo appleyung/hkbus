@@ -155,11 +155,11 @@ function loadLeaflet() {
   });
 }
 
-// Google Map iframe - 使用 embed API 以支援互動
+// Google Map iframe - 使用正確嘅 embed URL（唔需要 API key）
 function updateGoogleMapFrame(lat, lng) {
   const gHost = 'maps.google' + '.com';
-  // 使用 embed API v1，支援拖曳同縮放
-  document.getElementById('gmap-frame').src = `https://${gHost}/maps/embed/v1/view?center=${lat},${lng}&zoom=16&maptype=roadmap`;
+  // 使用簡單嘅 embed URL，支援基本互動
+  document.getElementById('gmap-frame').src = `https://${gHost}/maps?q=${lat},${lng}&z=16&output=embed`;
 }
 
 // Google Map markers - 使用 Leaflet overlay
@@ -186,23 +186,17 @@ async function renderMaps(lat, lng) {
 // 站柱編號對照表（從官方 Stop List API 動態載入，不再硬編碼）
 // state.stopPoleMap 會由 loadStopPoleMap() 填充
 
-// 從官方 Stop List API 載入站柱編號對照表
+// 從官方 Stop List API 載入站點資料（注意：API 唔包含站柱編號）
 async function loadStopPoleMap() {
   try {
     const res = await safeFetch(API.KMB_STOP_LIST);
     if (res.data && Array.isArray(res.data)) {
-      // 建立 stop ID → 站柱編號嘅映射
-      res.data.forEach(s => {
-        // 嘗試從 name_tc 提取括號內嘅站柱編號（如 KW126）
-        const match = String(s.name_tc || '').match(/\(([A-Z]{2}\d{3})\)/);
-        if (match) {
-          state.stopPoleMap[s.stop] = match[1];
-        }
-      });
-      console.log(`已載入 ${Object.keys(state.stopPoleMap).length} 個站柱編號對照`);
+      // KMB Stop List API 只包含基本站點資料，冇站柱編號
+      // 呢度可以快取站名同座標，但唔好期望有 KW### 編號
+      console.log(`已載入 ${res.data.length} 個站點資料（注意：API 不提供站柱編號）`);
     }
   } catch (e) {
-    console.warn('無法載入站柱編號對照表:', e);
+    console.warn('無法載入站點資料:', e);
   }
 }
 
@@ -211,12 +205,22 @@ async function loadFareData() {
   try {
     const res = await safeFetch(API.FARE_DATA);
     if (res && Array.isArray(res)) {
-      // 建立 route -> fullFare 映射
+      // 建立 route -> {adult, child, senior} 映射
       res.forEach(item => {
         const routeName = item.route || item.Route;
-        const fare = item.fullFare || item.FullFare;
-        if (routeName && fare) {
-          state.fareMap[routeName] = fare;
+        if (!routeName) return;
+        
+        // 嘗試多種欄位名稱（兼容唔同格式）
+        const adult = item.fullFare || item.FullFare || item.adultFare || item.AdultFare;
+        const child = item.childFare || item.ChildFare || item.smallFare || item.SmallFare;
+        const senior = item.seniorFare || item.SeniorFare || item.elderlyFare || item.ElderlyFare;
+        
+        if (adult || child || senior) {
+          state.fareMap[routeName] = {
+            adult: adult || '?',
+            child: child || '?',
+            senior: senior || '?'
+          };
         }
       });
       console.log(`已載入 ${Object.keys(state.fareMap).length} 條路線嘅車資資料`);
@@ -230,11 +234,8 @@ function getPoleNumber(stopId, stopName) {
   // 先查官方對照表（從 API 動態載入）
   if (state.stopPoleMap[stopId]) return state.stopPoleMap[stopId];
   
-  // 嘗試從站名提取（如果 API 有提供）
-  const match = String(stopName || '').match(/\(([A-Z]{2}\d{3})\)/);
-  if (match) return match[1];
-  
-  // fallback: 返回空字串
+  // KMB Stop List API 唔包含站柱編號，所以呢度會返回空字串
+  // 站柱編號需要從其他來源（如 KMB官網）獲取
   return '';
 }
 
@@ -254,38 +255,56 @@ window.pickNearbyStop = async idx => {
   const res = await safeFetch(`${API.KMB}/stop-eta/${s.stop}`);
   const now = Date.now();
   
-  // 按路線分組，每種路線只取第一個時間
+  // 按路線分組，每種路線取前兩個時間
   const routeMap = {};
   (res.data || []).filter(x => x.eta).forEach(x => {
     const mins = Math.max(0, Math.round((new Date(x.eta) - now) / 60000));
-    if (!routeMap[x.route] || mins < routeMap[x.route].mins) {
-      routeMap[x.route] = { ...x, mins };
+    if (!routeMap[x.route]) {
+      routeMap[x.route] = { ...x, mins, etas: [mins] };
+    } else if (routeMap[x.route].etas.length < 2) {
+      routeMap[x.route].etas.push(mins);
+      routeMap[x.route].etas.sort((a, b) => a - b);
+      routeMap[x.route].mins = routeMap[x.route].etas[0];
     }
   });
   
   // 排序：按時間升冪
   const sortedRoutes = Object.values(routeMap).sort((a, b) => a.mins - b.mins);
   
-  // 兩行顯示格式：第一行路線+目的地+站柱編號+時間，第二行公司+車資
+  // 兩行顯示格式：第一行路線+目的地+站柱編號+兩個時間，第二行公司+三個價錢
   document.getElementById('nearby-eta-list').innerHTML = sortedRoutes.slice(0, 8).map(x => {
-    const timeText = x.mins === 0 ? '即將抵達' : `${x.mins} 分鐘`;
+    const etas = x.etas || [x.mins];
+    const timeText1 = etas[0] === 0 ? '即將抵達' : `${etas[0]}分鐘`;
+    const timeText2 = etas.length > 1 ? (etas[1] === 0 ? '即將抵達' : `${etas[1]}分鐘`) : '';
     
     // 取得巴士公司資訊（從路線編號判斷）
     const operators = [];
     if (/^[1-9]/.test(x.route)) operators.push('KMB');
     if (['A','E','N','S'].some(p => x.route.startsWith(p))) operators.push('CTB');
     
-    // 取得車資資料
-    const fare = state.fareMap[x.route] || '?';
+    // 取得車資資料（成人、小童、長者）
+    const fareData = state.fareMap[x.route];
+    let fareText = '$?';
+    if (fareData && typeof fareData === 'object') {
+      const adult = fareData.adult || fareData.Adult || '?';
+      const child = fareData.child || fareData.Child || '?';
+      const senior = fareData.senior || fareData.Senior || '?';
+      fareText = `$${adult}/$${child}/$${senior}`;
+    } else if (fareData) {
+      fareText = `$${fareData}`;
+    }
     
     return `<div style="padding:6px 0;border-bottom:1px solid #f3f4f6;">
       <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.85rem;margin-bottom:2px;">
         <span><strong style="color:#e31937;">${x.route}</strong> 往 ${x.dest_tc} ${tag ? `<span style="color:#6b7280;font-size:0.75rem;">${tag}</span>` : ''}</span>
-        <strong style="color:#e31937;white-space:nowrap;margin-left:6px;">${timeText}</strong>
+        <div style="text-align:right;white-space:nowrap;margin-left:6px;">
+          <strong style="color:#e31937;">${timeText1}</strong>
+          ${timeText2 ? `<br><span style="color:#6b7280;font-size:0.75rem;">${timeText2}</span>` : ''}
+        </div>
       </div>
       <div style="display:flex;gap:4px;font-size:0.7rem;color:#6b7280;align-items:center;">
         ${operators.map(op => `<span class="operator-badge op-${op.toLowerCase()}">${op}</span>`).join('')}
-        <span style="margin-left:auto;color:#059669;font-weight:700;">$${fare}</span>
+        <span style="margin-left:auto;color:#059669;font-weight:700;">${fareText}</span>
       </div>
     </div>`;
   }).join('') || '<p style="color:#6b7280;font-size:0.78rem;padding:4px 0;">此站暫無班次</p>';
