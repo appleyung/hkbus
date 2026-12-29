@@ -14,6 +14,8 @@
     html, body { width: 100%; height: 100dvh; overflow: hidden; overscroll-behavior: none; touch-action: pan-x pan-y; background: var(--bg); color: #1f2937; }
     header { background: var(--theme); color: #fff; padding: calc(5px + env(safe-area-inset-top)) 10px 5px; display: flex; align-items: center; justify-content: center; gap: 6px; font-weight: 700; font-size: 0.88rem; }
     .wrap { width: 100%; max-width: 402px; height: calc(100dvh - 32px - env(safe-area-inset-top)); margin: 0 auto; padding: 6px; display: flex; flex-direction: column; gap: 6px; }
+    /* 第11輪：手機版畫面分為兩個獨立區塊，互不影響——上方「附近站」區自己滾動、下方「搜尋鍵盤」區固定高度自己滾動 */
+    @media (max-width: 767px) { .wrap { overflow: hidden; } #section-nearby { flex: 1 1 0; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; } #section-search { flex: 0 0 auto; max-height: 46dvh; overflow-y: auto; } }
     @media (min-width: 768px) { html, body { overflow: hidden; height: 100dvh; } .wrap { max-width: 980px; height: calc(100dvh - 32px); display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 12px; align-items: start; } }
     .card { background: var(--card); border-radius: 10px; padding: 8px 10px; box-shadow: 0 1px 2px rgba(0,0,0,0.06); width: 100%; }
     .map-wrap { position: relative; height: 112px; width: 100%; margin: 4px 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); touch-action: none; }
@@ -46,23 +48,35 @@
     /* ETA列表兩行顯示樣式 */
     #nearby-eta-list > div { transition: background 0.2s; }
     #nearby-eta-list > div:hover { background: #f9fafb; }
-    .operator-badge { display: inline-block; padding: 1px 5px; border-radius: 4px; font-size: 0.65rem; font-weight: 700; margin-right: 3px; }
+    .operator-badge { display: inline-block; padding: 1px 4px; border-radius: 4px; font-size: 0.62rem; font-weight: 700; margin-right: 0; flex-shrink: 0; white-space: nowrap; }
     .op-kmb { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
     .op-ctb { background: #dbeafe; color: #1e40af; border: 1px solid #93c5fd; }
     .op-mtr { background: #f3f4f6; color: #374151; border: 1px solid #d1d5db; }
-    /* 問題3：ETA 列表固定三欄 Grid，徽章唔會再挤走站名欄 */
-    .eta-row { display: grid; grid-template-columns: 104px minmax(0, 1fr) 72px; gap: 6px; align-items: center; padding: 6px 0; border-bottom: 1px solid #f3f4f6; cursor: pointer; }
+    /* 第11輪：ETA 列表兩排對齊格式（Grid 欄位固定，每行對齊）
+       第一排：路線編號｜往目的地｜(月台)站名｜第一個ETA
+       第二排：BUS/小巴/叮叮徽章｜車資｜（空白）｜第二個ETA */
+    /* 第14輪：第一欄收窄（路線編號＋徽章靠左對齊），「往目的地」同「(月台)站名」整體向左移；車資跟站名同一格 */
+    .eta-row { display: grid; grid-template-columns: 5.6em minmax(0, 1fr) minmax(0, 1.4fr) 6em; gap: 2px 8px; padding: 6px 0; border-bottom: 1px solid #f3f4f6; cursor: pointer; align-items: start; }
+    @media (max-width: 767px) { .eta-row { grid-template-columns: 5.2em minmax(0, 1fr) minmax(0, 1.2fr) 4.8em; gap: 2px 6px; } }
     .eta-row.selected { background: #fef2f2; }
-    .eta-left { min-width: 0; overflow: hidden; }
-    .eta-route-line { font-size: 0.85rem; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .eta-badges { display: flex; gap: 3px; margin-top: 3px; flex-wrap: nowrap; overflow: hidden; }
-    .eta-mid { min-width: 0; }
-    .eta-stop-name { color: #6b7280; font-size: 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .eta-fare { color: #059669; font-weight: 700; font-size: 0.85rem; margin-top: 3px; }
-    .eta-time { text-align: right; white-space: nowrap; line-height: 1.35; font-size: 0.78rem; }
-    /* 問題6：手機版搜尋模式——搜尋結果畫面取代「地圖＋附近站列表」位置 */
+    .eta-cell { display: flex; flex-direction: column; min-width: 0; }
+    .eta-route { font-size: 0.85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .eta-pole { color: #9ca3af; font-size: 0.72rem; }
+    .eta-fare { color: #059669; font-weight: 700; font-size: 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .eta-stop-name { color: #6b7280; font-size: 0.78rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .eta-badges { display: flex; gap: 3px; margin-top: 1px; }
+    .eta-dest { font-size: 0.8rem; color: #374151; }
+    .eta-dest span, .eta-time span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+    .eta-time { font-size: 0.78rem; }
+    /* BUS 徽章三色＋灰色預留格（小巴/叮叮留待未來數據接入） */
+    .bus-badge { display: inline-block; padding: 1px 5px; border-radius: 4px; font-size: 0.62rem; font-weight: 700; white-space: nowrap; }
+    .bus-red { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
+    .bus-yellow { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
+    .bus-blue { background: #dbeafe; color: #1e40af; border: 1px solid #93c5fd; }
+    .badge-off { background: #f3f4f6; color: #9ca3af; border: 1px solid #d1d5db; }
+    /* 第12輪：搜尋模式——直接取代整個附近站列表（標題列＋地圖＋下拉＋列表一併隱藏），電腦版手機版一致 */
+    body.search-mode #nearby-head-row, body.search-mode .map-wrap, body.search-mode #nearby-select-row, body.search-mode #fare-display, body.search-mode #nearby-eta-list { display: none !important; }
     @media (max-width: 767px) {
-      body.search-mode main > section:first-child { display: none; }
       body.search-mode #route-eta-box { max-height: 45vh; overflow-y: auto; }
     }
   </style>
@@ -73,8 +87,8 @@
     <span>香港實時巴士查詢</span>
   </header>
   <main class="wrap">
-    <section class="card">
-      <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.8rem;">
+    <section class="card" id="section-nearby">
+      <div id="nearby-head-row" style="display:flex;justify-content:space-between;align-items:center;font-size:0.8rem;">
         <strong>📍 附近巴士站 (最快班次優先)</strong>
         <div>
           <button id="toggle-map-btn" class="btn">切換 Google Map</button>
@@ -86,33 +100,35 @@
         <div id="osm-map"></div>
         <iframe id="gmap-frame" class="hidden" loading="lazy"></iframe>
       </div>
-      <select id="nearby-stop-select"><option>正在定位附近巴士站...</option></select>
+      <div id="nearby-select-row" style="display:flex;gap:4px;margin-top:4px;">
+        <select id="nearby-stop-select" style="flex:1;"><option>正在定位附近巴士站...</option></select>
+        <button id="refresh-nearby-btn" class="btn" title="強制重新整理車輛列表">更新</button>
+      </div>
       <div id="fare-display" style="margin-top:4px;padding:6px;background:#fef3c7;border-radius:6px;font-size:0.8rem;display:none;"></div>
       <div id="nearby-eta-list"></div>
+      <div style="display:flex;gap:4px;margin-top:4px;align-items:center;" id="dir-row" class="hidden">
+        <select id="dir-select" style="flex:1.2;"></select>
+        <select id="stop-select" style="flex:1;"></select>
+        <button id="flip-dir-btn" class="btn">⇅ 調轉</button>
+      </div>
+      <div id="route-eta-box" class="hidden" style="margin-top:4px;border-top:1px solid #e5e7eb;padding-top:3px;"></div>
     </section>
-    <section class="card">
+    <section class="card" id="section-search">
       <div class="bubbles" id="op-bubbles">
-        <button class="pill active" data-op="ALL">全部路線</button>
-        <button class="pill" data-op="KMB">九巴 KMB</button>
-        <button class="pill" data-op="CTB">城巴 CTB</button>
-        <button class="pill" data-op="MTR">港鐵巴士</button>
+        <button class="pill active" data-op="BUS">巴士</button>
+        <button class="pill" data-op="MINIBUS">小巴</button>
+        <button class="pill" data-op="TRAM">叮叮</button>
       </div>
       <div class="route-bar">
         <span id="typed-route" style="color:#9ca3af;">輸入路線</span>
-        <div><button id="back-btn" class="btn">⌫</button> <button id="clear-btn" class="btn">清除</button></div>
+        <div><button id="clear-btn" class="btn">清除</button> <button id="back-btn" class="btn">⌫</button></div>
       </div>
       <div class="kmb-pad"><div class="num-grid" id="num-pad"></div><div class="alpha-grid" id="alpha-pad"></div></div>
-      <div style="display:flex;gap:4px;margin-top:4px;" id="dir-row" class="hidden">
-        <select id="dir-select"></select>
-        <button id="flip-dir-btn" class="btn">⇅ 調轉</button>
-      </div>
-      <select id="stop-select" class="hidden" style="margin-top:4px;"></select>
-      <div id="route-eta-box" class="hidden" style="margin-top:4px;border-top:1px solid #e5e7eb;padding-top:3px;"></div>
     </section>
   </main>
   <script src="source/pole_map.js?v=20261228"></script>
   <script src="source/fare_map.js?v=20261228"></script>
-  <script src="app.js?v=20261228"></script>
+  <script src="app.js?v=20261229g"></script>
 </body>
 </html>
 <!-- ======== [1/1] END ======== -->
