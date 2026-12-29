@@ -10,7 +10,7 @@ const state = {
   nearStops: [],
   map: null,
   markers: [],
-  useGoogleMap: true, // 預設使用 Google Map
+  useGoogleMap: false, // 問題1：預設使用街道圖（Leaflet/OSM），Google Map 列為備選
   lat: 22.3822,
   lng: 114.1884,
   stopPoleMap: {}, // 站柱編號對照表（從官方 Stop List API 載入）
@@ -175,6 +175,10 @@ function renderKeypad() {
   const disp = document.getElementById('typed-route');
   disp.textContent = state.typed || '輸入路線';
   disp.style.color = state.typed ? '#1f2937' : '#9ca3af';
+  // 問題4：英文選字區同數字鍵盤（底部「0」鍵）保持完全相同高度
+  const numPad = document.getElementById('num-pad');
+  const alphaPad = document.getElementById('alpha-pad');
+  if (numPad && alphaPad) alphaPad.style.maxHeight = numPad.offsetHeight ? numPad.offsetHeight + 'px' : '';
 }
 // ======== [2/4] END ========
 // ======== [3/4] 雙地圖切換、8班最快班次顯示與尾端 (編號) 格式 ========
@@ -307,9 +311,11 @@ window.pickNearbyStop = async idx => {
   if (!s) return;
   document.getElementById('nearby-stop-select').value = s.stop;
   updateGoogleMapFrame(s.lat, s.long);
-  // ETA 已經由 loadAllNearbyEtas() 載入，唔需要再 fetch
-  
-  // ETA 已經由 loadAllNearbyEtas() 載入，呢度唔需要再做嘢
+  // 問題5：手機點擊列表行時，地圖同步移到該站并高亮该行
+  if (state.map) state.map.setView([parseFloat(s.lat), parseFloat(s.long)], 16);
+  document.querySelectorAll('#nearby-eta-list .eta-row').forEach(el => {
+    el.classList.toggle('selected', el.dataset.sidx === String(idx));
+  });
 };
 
 // 更新車資顯示
@@ -413,6 +419,8 @@ function renderEtaList(sortedRoutes) {
     
     // 取得完整 stop ID（從 x.stop 欄位）
     const stopId = x.stop || '';
+    // 問題5：記錄呢行屬於邊個附近站，畀手機點擊揀選用
+    const sIdx = state.nearStops.findIndex(s => String(s.stop) === String(stopId));
     
     // 站名直接用 GitHub(hk-bus-crawling) 數據；月台編號由 Fandom wiki 對照表（source/pole_map.js）補全
     const poleMap = window.POLE_MAP || {};
@@ -424,24 +432,21 @@ function renderEtaList(sortedRoutes) {
     // 時間欄：第一個紅色、第二個灰色，分兩行顯示
     const timeLines = etas.slice(0, 2).map((m, i) => `<div><strong style="color:${i === 0 ? '#e31937' : '#6b7280'};">${m === 0 ? '即將抵達' : `${m}分鐘`}</strong></div>`);
     
-    return `<div style="padding:6px 0;border-bottom:1px solid #f3f4f6;display:flex;gap:8px;align-items:center;">
-      <div style="flex:1;min-width:0;overflow:hidden;">
-        <div style="font-size:0.85rem;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-          <strong style="color:#e31937;">${x.route}</strong> 往 ${x.dest_tc}
-        </div>
-        <div style="display:flex;gap:4px;font-size:0.7rem;color:#6b7280;align-items:center;margin-top:3px;">
+    // 問題3：改用固定三欄 CSS Grid，徽章永遠唔會挤走站名欄
+    return `<div class="eta-row" data-sidx="${sIdx}">
+      <div class="eta-left">
+        <div class="eta-route-line"><strong style="color:#e31937;">${x.route}</strong> 往 ${x.dest_tc}</div>
+        <div class="eta-badges">
           <span class="operator-badge" style="background:${hasKMB ? '#fee2e2' : '#f3f4f6'};color:${hasKMB ? '#991b1b' : '#9ca3af'};border:1px solid ${hasKMB ? '#fca5a5' : '#d1d5db'};">KMB</span>
           <span class="operator-badge" style="background:${hasCTB ? '#fef3c7' : '#f3f4f6'};color:${hasCTB ? '#92400e' : '#9ca3af'};border:1px solid ${hasCTB ? '#fcd34d' : '#d1d5db'};">CTB</span>
           <span class="operator-badge" style="background:${hasMTR ? '#dbeafe' : '#f3f4f6'};color:${hasMTR ? '#1e40af' : '#9ca3af'};border:1px solid ${hasMTR ? '#93c5fd' : '#d1d5db'};">MTR</span>
         </div>
       </div>
-      <div style="min-width:150px;text-align:left;padding-left:3em;">
-        <div style="color:#6b7280;font-size:0.8rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${ghName}">${ghName}</div>
-        <div style="color:#059669;font-weight:700;font-size:0.85rem;margin-top:3px;">${fareText}</div>
+      <div class="eta-mid">
+        <div class="eta-stop-name" title="${ghName}">${ghName}</div>
+        <div class="eta-fare">${fareText}</div>
       </div>
-      <div style="text-align:right;white-space:nowrap;min-width:80px;line-height:1.35;font-size:0.78rem;">
-        ${timeLines.join('')}
-      </div>
+      <div class="eta-time">${timeLines.join('')}</div>
     </div>`;
   }).join('') || '<p style="color:#6b7280;font-size:0.78rem;padding:4px 0;">此站暫無班次</p>';
 }
@@ -493,8 +498,11 @@ window.pressKey = ch => {
     const pool = state.filterOp === 'ALL' ? state.allRoutes : state.allRoutes.filter(r => r.op === state.filterOp);
     const matched = pool.filter(r => r.route === state.typed);
     if (matched.length > 0) {
+      // 問題6：手機版進入搜尋模式，搜尋結果畫面取代「地圖＋附近站列表」位置
+      document.body.classList.add('search-mode');
       selectMatchedRoutes(matched); // 不使用 await，讓它在背景執行
     } else {
+      document.body.classList.remove('search-mode');
       $('dir-row').classList.add('hidden'); 
       $('stop-select').classList.add('hidden'); 
       $('route-eta-box').classList.add('hidden');
@@ -640,14 +648,30 @@ async function boot() {
   };
   $('clear-btn').onclick = () => {
     state.typed = ''; state.filterOp = 'ALL';
+    document.body.classList.remove('search-mode');
     document.querySelectorAll('.pill').forEach(b => b.classList.toggle('active', b.dataset.op === 'ALL'));
     renderKeypad(); $('dir-row').classList.add('hidden'); $('stop-select').classList.add('hidden'); $('route-eta-box').classList.add('hidden');
   };
-  $('back-btn').onclick = async () => { state.typed = state.typed.slice(0, -1); renderKeypad(); };
+  $('back-btn').onclick = async () => {
+    state.typed = state.typed.slice(0, -1);
+    if (!state.typed) document.body.classList.remove('search-mode');
+    renderKeypad();
+  };
   $('flip-dir-btn').onclick = () => { const el = $('dir-select'); if (el.options.length > 1) { el.selectedIndex = (el.selectedIndex + 1) % el.options.length; loadRouteStops(); } };
   $('dir-select').onchange = loadRouteStops;
   $('stop-select').onchange = loadRouteEta;
-  $('nearby-stop-select').onchange = e => window.pickNearbyStop(e.target.selectedIndex);
+  // 問題7：「0. 全部附近站」唔好再跳返去第一站；個別站先用 ID 搵正確索引
+  $('nearby-stop-select').onchange = e => {
+    if (e.target.value === 'ALL') return; // 保留顯示所有站嘅 ETA，唔還原選項
+    const idx = state.nearStops.findIndex(s => s.stop === e.target.value);
+    window.pickNearbyStop(idx >= 0 ? idx : 0);
+  };
+  // 問題5：手機點擊下方車輛列表行 → 揀選該站（地圖移過去＋高亮）
+  $('nearby-eta-list').addEventListener('click', e => {
+    const row = e.target.closest('.eta-row');
+    if (!row || !row.dataset.sidx) return;
+    window.pickNearbyStop(parseInt(row.dataset.sidx, 10));
+  });
   $('locate-btn').onclick = () => navigator.geolocation.getCurrentPosition(p => updateNearby(p.coords.latitude, p.coords.longitude), () => updateNearby(22.3822, 114.1884));
   await loadAllDataFast();
   $('locate-btn').click();
