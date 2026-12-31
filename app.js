@@ -31,9 +31,24 @@ let selectedStopId = null;       // 第16輪：用戶揀選嘅站 ID（列表刷
 // 第17輪：位置記憶——上次成功定位存喺 localStorage，開機直接用做背景位置，唔反复彈權限視窗
 // 第19輪：用戶指定嘅預設位置座標（無背景位置記錄時嘅保底基準點）；第20輪更新
 const DEFAULT_POS = { lat: 22.361836, lng: 114.103109 };
-// 第25輪：附近站搜尋半徑（半徑制，非直徑）——由 350米改做 250米；KMB／綠巴／電車三來源統一用呢個值
+let lastPosForUpdate = { lat: DEFAULT_POS.lat, lng: DEFAULT_POS.lng }; // 第27輪：上次更新列表嘅位置，畀移動距離閾值比較（必須喺 DEFAULT_POS 之後宣告，否則 TDZ 報錯成個 app.js 死）
+// 第27輪：Haversine 距離（米）——移動閾值比較用
+function haversineM(lat1, lon1, lat2, lon2) {
+  const R = 6371000, rad = Math.PI / 180;
+  const p1 = lat1 * rad, p2 = lat2 * rad;
+  const dp = (lat2 - lat1) * rad, dl = (lon2 - lon1) * rad;
+  const a = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2);
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+// 第27輪：附近站搜尋半徑＝250米（直徑500米）——用戶指定；KMB／綠巴／電車三來源統一用呢個值
 const NEARBY_RADIUS_M = 250;
+// 第27輪：位置移動超過呢個距離（米）→ 即時更新車輛列表＋重置30秒倒數
+const MOVE_UPDATE_THRESHOLD_M = 300;
 const POS_KEY = 'last_position_v1';
+// 第27輪：ETA 快照——每次成功渲染車輛列表後存低，開頁第一時間即時還原（用戶要求「一開APP就起碼見到有車」）
+const ETA_SNAP_KEY = 'eta_snapshot_v1';
+function saveEtaSnapshot(rows) { try { localStorage.setItem(ETA_SNAP_KEY, JSON.stringify({ ts: Date.now(), rows: (rows || []).slice(0, 40) })); } catch (e) {} }
+function loadEtaSnapshot() { try { const s = JSON.parse(localStorage.getItem(ETA_SNAP_KEY)); return (s && Array.isArray(s.rows) && s.rows.length > 0) ? s.rows : null; } catch (e) { return null; } }
 function loadLastPos() { try { const p = JSON.parse(localStorage.getItem(POS_KEY)); return (p && typeof p.lat === 'number' && typeof p.lng === 'number') ? p : null; } catch (e) { return null; } }
 function saveLastPos(lat, lng) { try { localStorage.setItem(POS_KEY, JSON.stringify({ lat: lat, lng: lng, ts: Date.now() })); } catch (e) {} }
 
@@ -352,7 +367,7 @@ async function renderMaps(lat, lng) {
       clearTimeout(moveEndTimer);
       moveEndTimer = setTimeout(() => {
         const c = state.map.getCenter();
-        updateNearby(c.lat, c.lng);
+        updateNearbyIfMoved(c.lat, c.lng); // 第27輪：移動超過300米先更新＋重置倒數
       }, 300);
     });
   } else { state.map.setView([lat, lng], DEFAULT_ZOOM); }
@@ -488,12 +503,13 @@ async function loadAllNearbyEtas() {
   }
   
   // 第23輪：按來源分派 ETA 查詢——KMB 用官方 stop-eta API；綠巴用運輸署 etagmb 實時 API；電車無實時數據（另行附加 presence 行）
+  // 第27輪：改用 allSettled——單一站失敗／超時唔會拖死成個列表渲染
   const etaPromises = state.nearStops.map(async (stop, idx) => {
-    if (stop.op === 'GMB') {
-      const rows = await window.GMB.etaRowsForStop(stop.stop);
-      return rows.map(r => ({ ...r, stopIdx: idx }));
-    }
     try {
+      if (stop.op === 'GMB') {
+        const rows = await window.GMB.etaRowsForStop(stop.stop);
+        return rows.map(r => ({ ...r, stopIdx: idx }));
+      }
       const res = await safeFetch(`${API.KMB}/stop-eta/${stop.stop}`);
       return (res.data || []).filter(x => x.eta).map(x => ({ ...x, op: 'KMB', stopIdx: idx }));
     } catch (e) {
@@ -502,7 +518,7 @@ async function loadAllNearbyEtas() {
     }
   });
   
-  const allRows = (await Promise.all(etaPromises)).flat();
+  const allRows = (await Promise.allSettled(etaPromises)).filter(r => r.status === 'fulfilled').flatMap(r => r.value);
   
   // 合併所有 ETA，按時間排序（第23輪：KMB＋綠巴統一合并；key 仍係 route+stopIdx）
   const mergedRoutes = {};
@@ -520,8 +536,9 @@ async function loadAllNearbyEtas() {
     }
   });
   
-  // 按第一個時間排序
+  // 按第一個時間排序；第27輪：成功攞到數據就存快照，畀下次開頁即時還原
   const sortedRoutes = Object.values(mergedRoutes).sort((a, b) => a.mins - b.mins);
+  if (sortedRoutes.length > 0) saveEtaSnapshot(sortedRoutes);
   
   // 第23輪：電車停 Station（電車站）無官方實時 API——喺列表尾部附加「無實時到站」presence 行（叮叮徽章點著）
   const tramRows = state.nearStops.filter(s => s.op === 'TRAM').map(s => ({
@@ -540,11 +557,61 @@ function renderNearbyFiltered(sortedRoutes, tramRows) {
   else if (state.filterOp === 'TRAM') rows = [];
   renderEtaList(rows.slice(0, 20).concat(state.filterOp === 'TRAM' ? tramRows : []));
 }
-// 第25輪：篩選 chips（全部/巴士/小巴/叮叮）——同搜尋鍵盤 op-bubbles 同步
+// 第25輪：篩選 chips 同步；第26輪：合併晒喺下方 op-bubbles（4粒：全部/巴士/小巴/叮叮）
 function syncFilterChips() {
-  document.querySelectorAll('#nearby-filter-chips .pill').forEach(b => b.classList.toggle('active', b.dataset.op === state.filterOp));
   document.querySelectorAll('#op-bubbles .pill').forEach(b => b.classList.toggle('active', b.dataset.op === state.filterOp));
 }
+
+// ======== 第26輪：點擊車輛列表行→彈出 iframe 詳細資料面板（佔據車輛列表＋搜尋區），顯示該路線途經站；內有 ✕ 關閉制 ========
+let vehicleDetailOv = null;
+window.closeVehicleDetail = () => { if (vehicleDetailOv) { vehicleDetailOv.remove(); vehicleDetailOv = null; } };
+window.showVehicleDetail = async x => {
+  window.closeVehicleDetail(); // 每次彈新面板先關舊嗰個
+  const op = x.op || 'KMB';
+  let title = `${x.route}${x.dest_tc ? ' 往 ' + x.dest_tc : ''}`;
+  let bodyHtml = '<p style="color:#6b7280;padding:8px 10px;">載入中...</p>';
+  try {
+    if (op === 'GMB') {
+      // 綠巴：本機索引攞途經站（零額外 API call）；用目的地名配對方向，配唔中就揀第一個
+      const dirs = window.GMB.directionsFor(x.route) || [];
+      const d = dirs.find(dd => String(dd.dest).includes(String(x.dest_tc || ''))) || dirs[0];
+      if (d && d.dest) title += `（往 ${d.dest}）`;
+      const stops = d ? window.GMB.stopsForRoute(x.route, d.routeId, d.seq) : [];
+      bodyHtml = stops.length ? '<ol>' + stops.map(s => `<li>${String(s.name).replace(/^\d+\.\s*/, '')}</li>`).join('') + '</ol>' : '<p style="color:#6b7280;padding:8px 10px;">搵唔到呢條綠巴路線嘅站點資料</p>';
+    } else if (op === 'TRAM') {
+      bodyHtml = '<p style="color:#6b7280;padding:8px 10px;font-size:0.85rem;">電車無實時到站數據（官方無公開 API）。請用下方搜尋鍵輸入路線編號（1～6）查看途經站。</p>';
+    } else {
+      // KMB：兩個方向平行查詢，用「最後一個站名」配對目的地方向；配唔中就預設 outbound
+      const [obRes, ibRes] = await Promise.allSettled([
+        safeFetch(`${API.KMB}/route-stop/${x.route}/outbound/1`),
+        safeFetch(`${API.KMB}/route-stop/${x.route}/inbound/1`)
+      ]);
+      const listOf = res => (res.status === 'fulfilled' ? (res.value.data || []) : []);
+      let list = listOf(obRes);
+      const ibList = listOf(ibRes);
+      if (ibList.length && x.dest_tc) {
+        const lastName = arr => state.kmbStopsMap[arr[arr.length - 1] && arr[arr.length - 1].stop] || '';
+        if (!String(lastName(list)).includes(String(x.dest_tc)) && String(lastName(ibList)).includes(String(x.dest_tc))) list = ibList;
+      }
+      bodyHtml = list.length ? '<ol>' + list.map(s => `<li>${state.kmbStopsMap[s.stop] || s.stop}</li>`).join('') + '</ol>' : '<p style="color:#6b7280;padding:8px 10px;">搵唔到呢條巴士路線嘅站點資料</p>';
+    }
+  } catch (err) { bodyHtml = `<p style="color:#991b1b;padding:8px 10px;">載入失敗：${(err && err.message) || err}</p>`; }
+  // 第27輪：詳細面板改用純 DOM overlay（彻底移除 iframe）——iframe 內 dvh／滾動喺手機版不可靠，係「出界＋撥唔動」嘅根因
+  const ov = document.createElement('div');
+  ov.id = 'vehicle-detail-ov';
+  // 面板位置：由「車輛列表區」頂部開始，蓋埋佢＋下面搜尋區（手機版＝畫面下半；電腦版＝右欄）
+  const sec = document.getElementById('section-nearby').getBoundingClientRect();
+  ov.style.cssText = `position:fixed;left:${sec.left}px;top:${Math.max(sec.top, 0)}px;width:${sec.width}px;bottom:0;z-index:10000;background:#fff;border-top:2px solid #e31937;display:flex;flex-direction:column;overflow:hidden;max-width:100vw;`;
+  const head = document.createElement('div');
+  head.className = 'detail-head';
+  head.innerHTML = `<span>${title}</span><button onclick="closeVehicleDetail()">✕ 關閉</button>`;
+  const bodyBox = document.createElement('div');
+  bodyBox.className = 'detail-body';
+  bodyBox.innerHTML = bodyHtml;
+  ov.appendChild(head); ov.appendChild(bodyBox);
+  document.body.appendChild(ov);
+  vehicleDetailOv = ov;
+};
 
 // 第15輪：置頂功能——最多 PIN_MAX 部車置頂喺車輛列表最頂，localStorage 持久化
 const PIN_KEY = 'pinned_routes_v1';
@@ -591,7 +658,7 @@ function renderEtaList(sortedRoutes) {
   });
   // 第15輪：置頂路線永遠排最頂（穩定排序，組內保留原本 ETA 時間次序）；第22輪：改用「路線｜方向」key 比較
   const rowsData = [...deduped].sort((a, b) => (pinnedRoutes.includes(`${b.route}|${b.dest_tc}`) ? 1 : 0) - (pinnedRoutes.includes(`${a.route}|${a.dest_tc}`) ? 1 : 0));
-  listEl.innerHTML = rowsData.map(x => {
+  listEl.innerHTML = rowsData.map((x, ridx) => {
     // 第23輪：來源判定——巴士行點著[BUS]、綠巴行點著[小巴]（綠）、電車行點著[叮叮]（橙）
     const rowOp = x.op || 'KMB';
     const etas = x.etas || [];
@@ -638,7 +705,7 @@ function renderEtaList(sortedRoutes) {
     const destHtml = (rowOp === 'TRAM' || !x.dest_tc) ? '' : `<span class="eta-dest-line" title="往 ${x.dest_tc}">往 ${x.dest_tc}</span>`;
     const pinKey = `${x.route}|${x.dest_tc}`;
     const isPinned = pinnedRoutes.includes(pinKey);
-    return `<div class="eta-row ${isPinned ? 'pinned' : ''}" data-sidx="${sIdx}">
+    return `<div class="eta-row ${isPinned ? 'pinned' : ''}" data-sidx="${sIdx}" data-ridx="${ridx}">
       <div class="eta-cell"><span class="eta-head"><button class="pin-btn ${isPinned ? 'pinned' : ''}" data-pinkey="${pinKey}" title="${isPinned ? '取消置頂呢部車' : '置頂呢部車（最多4部）'}">📌</button><strong${rowOp === 'KMB' ? '' : ' data-ext="1"'} style="color:${opColor};">${x.route}</strong>${destHtml}</span><span class="eta-badges">${badgesHtml}</span></div>
       <div class="eta-cell"><span class="eta-stop-name" title="${stopNameClean}${poleCode ? ' ' + poleCode : ''}">${poleCode ? `<span class="eta-pole">(${poleCode})</span> ` : ''}${stopNameClean}</span><span class="eta-fare">${fareText}</span></div>
       <div class="eta-cell eta-time"><span><strong style="color:#e31937;">${timeText1}</strong></span>${t2Html}</div>
@@ -651,7 +718,19 @@ function renderEtaList(sortedRoutes) {
   if (unpinBtn) unpinBtn.textContent = pinnedRoutes.length > 0 ? `取消置頂(${pinnedRoutes.length})` : '取消置頂';
 }
 
+// 第27輪：統一入口——位置移動超過 MOVE_UPDATE_THRESHOLD_M（300米）先即時更新車輛列表＋重置30秒倒數；閾值內嘅微調不觸發
+async function updateNearbyIfMoved(lat, lng) {
+  if (haversineM(lastPosForUpdate.lat, lastPosForUpdate.lng, lat, lng) >= MOVE_UPDATE_THRESHOLD_M) {
+    lastPosForUpdate = { lat: lat, lng: lng };
+    refreshCountdown = 30; // 重置【更新】按鈕倒數
+    const rb = document.getElementById('refresh-nearby-btn');
+    if (rb) rb.textContent = '更新 30';
+    await updateNearby(lat, lng);
+  }
+}
+
 async function updateNearby(lat, lng) {
+  lastPosForUpdate = { lat: lat, lng: lng }; // 第27輪：記錄本次更新位置，畀移動閾值比較
   await renderMaps(lat, lng);
   const rad = Math.PI / 180;
   const kmbNear = state.kmbStopsList.map(s => {
@@ -926,13 +1005,13 @@ async function boot() {
       isFullscreen = true;
     } else {
       // 退出全螢幕模式
-      // 第25輪修正：退出全螢幕時還原做 sticky（唔係清空——清空會變返 relative，令「放大」制喺手機版消失）
-      mapWrap.style.position = 'sticky';
-      mapWrap.style.top = '0px';
+      // 第26輪：地图自成一區（#section-map）後唔再需要 sticky，退出全螢幕還原做清空內聯樣式（CSS class 本身係 relative）
+      mapWrap.style.position = '';
+      mapWrap.style.top = '';
       mapWrap.style.left = '';
       mapWrap.style.width = '';
       mapWrap.style.height = '';
-      mapWrap.style.zIndex = '5';
+      mapWrap.style.zIndex = '';
       mapWrap.style.borderRadius = '';
       $('fullscreen-map-btn').textContent = '⛶ 放大';
       isFullscreen = false;
@@ -942,14 +1021,7 @@ async function boot() {
       if (state.map) state.map.invalidateSize();
     }, 300);
   };
-  // 第25輪：篩選 chips（附近站列表）＋搜尋鍵盤 op-bubbles 兩邊同步
-  $('nearby-filter-chips').onclick = e => {
-    if (!e.target.dataset.op) return;
-    state.filterOp = e.target.dataset.op;
-    syncFilterChips();
-    renderKeypad();
-    loadAllNearbyEtas(); // 重新渲染附近列表（ETA 已快取，唔會額外 fetch）
-  };
+  // 第26輪：篩選鍵合併晒喺下方 op-bubbles（4粒：全部/巴士/小巴/叮叮），同時控制搜尋鍵盤＋車輛列表
   $('op-bubbles').onclick = e => {
     if (!e.target.dataset.op) return;
     state.filterOp = e.target.dataset.op;
@@ -977,21 +1049,24 @@ async function boot() {
     const idx = state.nearStops.findIndex(s => s.stop === e.target.value);
     window.pickNearbyStop(idx >= 0 ? idx : 0);
   };
-  // 問題5：手機點擊下方車輛列表行 → 揀選該站（地圖移過去＋高亮）；第15輪：📌置頂按鈕優先處理
+  // 問題5：手機點擊下方車輛列表行 → 揀選該站（地圖移過去＋高亮）；第26輪：同時彈出 iframe 詳細資料面板（該路線途經站）；第15輪：📌置頂按鈕優先處理
   $('nearby-eta-list').addEventListener('click', e => {
     const pinBtn = e.target.closest('.pin-btn');
     if (pinBtn) { window.togglePin(pinBtn.dataset.pinkey); return; } // 第21輪：置頂 key＝路線＋方向，唔觸發揀站
     const row = e.target.closest('.eta-row');
-    if (!row || !row.dataset.sidx) return;
-    window.pickNearbyStop(parseInt(row.dataset.sidx, 10));
+    if (!row) return;
+    if (row.dataset.sidx !== undefined && row.dataset.sidx !== '') window.pickNearbyStop(parseInt(row.dataset.sidx, 10)); // 地圖移到該站位置
+    const ridx = parseInt(row.dataset.ridx, 10);
+    if (!isNaN(ridx) && lastEtaRows[ridx]) window.showVehicleDetail(lastEtaRows[ridx]); // 第26輪：彈出詳細資料面板
   });
   // 第17輪：【定位】鍵先會主動攞新位置；成功就存低做背景位置＋著燈；失敗就用上次嘅背景位置（無 GPS／拒絕授權都用到）
   $('locate-btn').onclick = () => navigator.geolocation.getCurrentPosition(
-    p => { selectedStopId = null; saveLastPos(p.coords.latitude, p.coords.longitude); setLocateActive(true); updateNearby(p.coords.latitude, p.coords.longitude); },
+    // 第26輪：攞到真實位置→更新位置＋車輛資訊，並重置30秒倒數（開機次序：預設位置列表→30秒更新→攞位置→再更新＋重置）
+    p => { selectedStopId = null; saveLastPos(p.coords.latitude, p.coords.longitude); setLocateActive(true); updateNearbyIfMoved(p.coords.latitude, p.coords.longitude); refreshCountdown = 30; $('refresh-nearby-btn').textContent = '更新 30'; },
     () => {
       const lp = loadLastPos(); // 第17輪：定位失敗（無GPS／拒絕授權）→ fallback 上次成功嘅背景位置
-      if (lp) { setLocateActive(true); updateNearby(lp.lat, lp.lng); return; }
-      updateNearby(DEFAULT_POS.lat, DEFAULT_POS.lng); // 第19輪：保底用用戶指定預設座標
+      if (lp) { setLocateActive(true); updateNearbyIfMoved(lp.lat, lp.lng); return; }
+      updateNearbyIfMoved(DEFAULT_POS.lat, DEFAULT_POS.lng); // 第19輪：保底用用戶指定預設座標
     },
     { enableHighAccuracy: false, timeout: 8000, maximumAge: 120000 }
   );
@@ -1006,12 +1081,17 @@ async function boot() {
     if (refreshCountdown <= 0) { refreshCountdown = 30; if (state.nearStops.length > 0) loadAllNearbyEtas(); }
     $('refresh-nearby-btn').textContent = `更新 ${refreshCountdown}`;
   }, 1000);
-  await loadAllDataFast();
-  // 第17輪：開機唔會自動彈權限視窗——先用上次嘅背景位置（有就著燈），無就用長安巴士總站基準點，確保無 GPS／未授權都用到
-  // 第19輪：開機保底改用用戶指定座標（之前靠站點清單搵「長安巴士總站」，清單載入失敗就會空白畫面）
+  // 第27輪：開機第一時間即時還原上次嘅 ETA 快照——用戶一開 APP 就見到有車（唔使等任何網絡請求）
+  const snapRows = loadEtaSnapshot();
+  if (snapRows) renderEtaList(snapRows);
+  // 第27輪：開機唔再 block 住等網絡——立即用上次背景位置（或預設座標）渲染車輛列表；路線／站點數據喺背景載入，完成後自動多更新一次
   const lastPos = loadLastPos();
   if (lastPos) { setLocateActive(true); updateNearby(lastPos.lat, lastPos.lng); }
   else updateNearby(DEFAULT_POS.lat, DEFAULT_POS.lng);
+  loadAllDataFast().then(() => {
+    // 數據到咗（尤其首次訪問無快取時站點清單由空變满）→ 用而家位置重新搵附近站＋ETA
+    if (state.kmbStopsList.length > 0) updateNearby(state.lat, state.lng);
+  }).catch(err => console.warn('路線數據載入失敗:', err));
   // 第20輪：載入網頁 2 秒後向裝置取得位置權限（延遲等畫面先渲染好；授權成功自動攞真實位置＋著燈，拒絕就用預設座標）
   setTimeout(() => { $('locate-btn').click(); }, 2000);
 }

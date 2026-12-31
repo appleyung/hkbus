@@ -15,23 +15,37 @@
     header { background: var(--theme); color: #fff; padding: calc(5px + env(safe-area-inset-top)) 10px 5px; display: flex; align-items: center; justify-content: center; gap: 6px; font-weight: 700; font-size: 0.88rem; }
     .wrap { width: 100%; max-width: 402px; height: calc(100dvh - 32px - env(safe-area-inset-top)); margin: 0 auto; padding: 6px; display: flex; flex-direction: column; gap: 6px; }
     /* 第11輪：手機版畫面分為兩個獨立區塊，互不影響——上方「附近站」區自己滾動、下方「搜尋鍵盤」區固定高度自己滾動 */
-    @media (max-width: 767px) { .wrap { overflow: hidden; } #section-nearby { flex: 1 1 0; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; } #section-search { flex: 0 0 auto; max-height: 46dvh; overflow-y: auto; } }
+    @media (max-width: 767px) { .wrap { overflow: hidden; } #section-map { flex: 0 0 auto; } #section-nearby { flex: 1 1 0; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; } #section-search { flex: 0 0 auto; max-height: 46dvh; overflow-y: auto; } }
+    /* 第26輪：手機版三個獨立區域——①地圖（不滾動）②車輛列表（自己滾動）③搜尋/篩選；電腦版 grid 擺位：地圖左上、車輛列表右欄跨兩行、搜尋左下 */
+    /* 第27輪：電腦版改用 grid-template-areas——左欄＝地圖＋搜尋（填滿高度），右欄＝車輛列表跨兩行；唔再用 align-items:start 造成奇怪空白 */
+    @media (min-width: 768px) { .wrap { grid-template-rows: auto minmax(0, 1fr); } #section-map { grid-area: map; } #section-nearby { grid-area: list; display: flex; flex-direction: column; min-height: 0; } #section-search { grid-area: search; align-self: end; } }
+    /* 第27輪：詳細面板高度上限（手機／電腦一致），避免佔晒成個畫面 */
+    #vehicle-detail-ov { max-height: 85dvh; }
     /* 第24輪：手機版／PWA 全畫面最高點降低10px、最底部升高10px——避免 PWA 安裝後圓角畫面 CUT 走個角 */
     @media (max-width: 767px) { body { padding-top: 10px; padding-bottom: 10px; } .wrap { height: calc(100dvh - 32px - env(safe-area-inset-top) - 20px); } }
-    @media (min-width: 768px) { html, body { overflow: hidden; height: 100dvh; } .wrap { max-width: 980px; height: calc(100dvh - 32px); display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 12px; align-items: start; } }
+    @media (min-width: 768px) { html, body { overflow: hidden; height: 100dvh; } .wrap { max-width: 980px; height: calc(100dvh - 32px); display: grid; grid-template-columns: 1fr 1fr; grid-template-areas: "map list" "search list"; gap: 12px; padding: 12px; align-items: stretch; } }
+    /* 第26輪：搜尋模式隱藏整個地圖區（原本逐個元素隐藏，而家地图自成一區直接收埋） */
     .card { background: var(--card); border-radius: 10px; padding: 8px 10px; box-shadow: 0 1px 2px rgba(0,0,0,0.06); width: 100%; }
-    .map-wrap { position: relative; height: 112px; width: 100%; margin: 4px 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); touch-action: none; }
+    .map-wrap { position: relative; height: 165px; width: 100%; margin: 4px 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); touch-action: none; }
     @media (min-width: 768px) { .map-wrap { height: 220px; } }
     #osm-map, #gmap-frame { width: 100%; height: 100%; border: none; touch-action: pan-x pan-y pinch-zoom; }
     .leaflet-container { touch-action: pan-x pan-y pinch-zoom !important; }
-    #nearby-eta-list, #route-eta-box { margin-top: 4px; overflow-y: auto; overscroll-behavior: contain; }
+    #nearby-eta-list, #route-eta-box { margin-top: 4px; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; -webkit-overflow-scrolling: touch; }
+    /* 第27輪：車輛列表區明確畀返垂直滑動手勢（touch-action pan-y），確保手指撥動可以滾動 */
+    #section-nearby { touch-action: pan-y; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+    /* 第27輪：詳細面板純 DOM 版樣式（取代原本 iframe srcdoc） */
+    #vehicle-detail-ov .detail-head { flex: none; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 10px; background: var(--theme); color: #fff; font-weight: 700; font-size: 0.9rem; }
+    #vehicle-detail-ov .detail-head button { background: #fff; color: var(--theme); border: none; border-radius: 6px; padding: 4px 12px; font-weight: 800; cursor: pointer; flex-shrink: 0; }
+    #vehicle-detail-ov .detail-body { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; overscroll-behavior: contain; }
+    #vehicle-detail-ov ol { margin: 6px 10px; padding-left: 26px; } #vehicle-detail-ov li { padding: 5px 0; border-bottom: 1px solid #f3f4f6; font-size: 0.85rem; }
     @media (max-width: 767px) {
       /* 第24輪：列表唔再內層固定高度自己滾動——改由外層 #section-nearby 單一滾動，底部永遠齊整、無切半行、無空白分割 */
       #nearby-eta-list { height: auto; }
       #route-eta-box { max-height: 200px; }
     }
     @media (min-width: 768px) {
-      #nearby-eta-list { height: calc(50vh - 180px); min-height: 200px; }
+      /* 第27輪：電腦版列表改由外層 card flex 填滿（唔再用死 height），配合 grid-template-areas */
+      #nearby-eta-list { height: auto; flex: 1; min-height: 200px; }
       #route-eta-box { max-height: none; flex: 1; }
     }
     .bubbles { display: flex; gap: 4px; margin-bottom: 5px; flex-wrap: wrap; }
@@ -95,7 +109,7 @@
     .bus-green { background: #d1fae5; color: #065f46; border: 1px solid #6ee7b7; }
     .bus-orange { background: #ffedd5; color: #9a3412; border: 1px solid #fdba74; }
     /* 第12輪：搜尋模式——直接取代整個附近站列表（標題列＋地圖＋下拉＋列表一併隱藏），電腦版手機版一致 */
-    body.search-mode #nearby-head-row, body.search-mode .map-wrap, body.search-mode #nearby-select-row, body.search-mode #fare-display, body.search-mode #nearby-eta-list { display: none !important; }
+    body.search-mode #section-map, body.search-mode #nearby-select-row, body.search-mode #fare-display, body.search-mode #nearby-eta-list { display: none !important; }
     @media (max-width: 767px) {
       body.search-mode #route-eta-box { max-height: 45vh; overflow-y: auto; }
     }
@@ -107,7 +121,8 @@
     <span>香港實時巴士查詢</span>
   </header>
   <main class="wrap">
-    <section class="card" id="section-nearby">
+    <!-- 第26輪：手機版三個獨立區域——①地圖区 ②車輛列表區 ③搜尋/篩選區 -->
+    <section class="card" id="section-map">
       <div id="nearby-head-row" style="display:flex;justify-content:space-between;align-items:center;font-size:0.8rem;">
         <strong>📍 附近巴士站 (最快班次優先)</strong>
         <div>
@@ -115,24 +130,19 @@
           <button id="locate-btn" class="btn">定位</button>
         </div>
       </div>
-      <div class="map-wrap" style="position:sticky;top:0;z-index:5;">
+      <div class="map-wrap">
         <button id="fullscreen-map-btn" class="btn" style="position:absolute;top:4px;right:4px;z-index:1000;background:#fff;border:1px solid #e5e7eb;padding:4px 8px;font-size:0.75rem;">⛶ 放大</button>
         <div id="osm-map"></div>
         <iframe id="gmap-frame" class="hidden" loading="lazy"></iframe>
       </div>
+    </section>
+    <section class="card" id="section-nearby">
       <div id="nearby-select-row" style="display:flex;gap:4px;margin-top:4px;">
         <select id="nearby-stop-select" style="flex:1;"><option>正在定位附近巴士站...</option></select>
         <button id="unpin-all-btn" class="btn" title="一鍵取消所有置頂">取消置頂</button>
         <button id="refresh-nearby-btn" class="btn" title="強制重新整理車輛列表">更新</button>
       </div>
       <div id="fare-display" style="margin-top:4px;padding:6px;background:#fef3c7;border-radius:6px;font-size:0.8rem;display:none;"></div>
-      <!-- 第25輪：附近站列表來源篩選 chips（全部/巴士/小巴/叮叮），同搜尋鍵盤同步 -->
-      <div class="bubbles" id="nearby-filter-chips" style="margin-top:4px;margin-bottom:0;">
-        <button class="pill active" data-op="ALL">全部</button>
-        <button class="pill" data-op="BUS">巴士</button>
-        <button class="pill" data-op="MINIBUS">小巴</button>
-        <button class="pill" data-op="TRAM">叮叮</button>
-      </div>
       <div id="nearby-eta-list"></div>
       <div style="display:flex;gap:4px;margin-top:4px;align-items:center;" id="dir-row" class="hidden">
         <select id="dir-select" style="flex:1.2;"></select>
@@ -142,8 +152,10 @@
       <div id="route-eta-box" class="hidden" style="margin-top:4px;border-top:1px solid #e5e7eb;padding-top:3px;"></div>
     </section>
     <section class="card" id="section-search">
+      <!-- 第26輪：篩選鍵合併呢度——4粒掣 [全部][巴士][小巴][叮叮]，同時控制搜尋鍵盤同車輛列表篩選 -->
       <div class="bubbles" id="op-bubbles">
-        <button class="pill active" data-op="BUS">巴士</button>
+        <button class="pill active" data-op="ALL">全部</button>
+        <button class="pill" data-op="BUS">巴士</button>
         <button class="pill" data-op="MINIBUS">小巴</button>
         <button class="pill" data-op="TRAM">叮叮</button>
       </div>
@@ -159,7 +171,7 @@
   <!-- 第23輪：綠巴／電車數據模組（純 JS、動態抓取＋localStorage 快照備援） -->
   <script src="gmb.js?v=20261231a"></script>
   <script src="tram.js?v=20261231a"></script>
-  <script src="app.js?v=20261231n"></script>
+  <script src="app.js?v=20270101f"></script>
 </body>
 </html>
 <!-- ======== [1/1] END ======== -->
