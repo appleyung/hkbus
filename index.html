@@ -44,6 +44,10 @@
     .key-btn:disabled { opacity: 0.25; cursor: not-allowed; }
     select { width: 100%; padding: 9px; border: 1px solid var(--border); border-radius: 8px; font-size: 0.9rem; background: #fff; }
     .btn { padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: #fff; cursor: pointer; font-size: 0.82rem; font-weight: 700; white-space: nowrap; }
+    /* 第16輪：「定位」鍵揀中狀態（主題紅底白字）；用戶改位置／揀站時取消 */
+    #locate-btn.active { background: var(--theme); color: #fff; border-color: var(--theme); }
+    /* 第16輪：鎖定【更新】鍵寬度，倒數數字改變時按鈕不會縮放跳動 */
+    #refresh-nearby-btn { min-width: 5.8em; text-align: center; font-variant-numeric: tabular-nums; }
     .hidden { display: none !important; }
     /* ETA列表兩行顯示樣式 */
     #nearby-eta-list > div { transition: background 0.2s; }
@@ -55,17 +59,24 @@
     /* 第11輪：ETA 列表兩排對齊格式（Grid 欄位固定，每行對齊）
        第一排：路線編號｜往目的地｜(月台)站名｜第一個ETA
        第二排：BUS/小巴/叮叮徽章｜車資｜（空白）｜第二個ETA */
-    /* 第14輪：第一欄收窄（路線編號＋徽章靠左對齊），「往目的地」同「(月台)站名」整體向左移；車資跟站名同一格 */
-    .eta-row { display: grid; grid-template-columns: 5.6em minmax(0, 1fr) minmax(0, 1.4fr) 6em; gap: 2px 8px; padding: 6px 0; border-bottom: 1px solid #f3f4f6; cursor: pointer; align-items: start; }
-    @media (max-width: 767px) { .eta-row { grid-template-columns: 5.2em minmax(0, 1fr) minmax(0, 1.2fr) 4.8em; gap: 2px 6px; } }
+    /* 第16輪：三欄格式——第一欄（路線編號／往目的地／徽章）｜第二欄（(月台)站名＋車資）｜第三欄（ETA） */
+    .eta-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) 6em; gap: 2px 8px; padding: 6px 0; border-bottom: 1px solid #f3f4f6; cursor: pointer; align-items: start; }
+    @media (max-width: 767px) { .eta-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 4.8em; gap: 2px 6px; } }
     .eta-row.selected { background: #fef2f2; }
     .eta-cell { display: flex; flex-direction: column; min-width: 0; }
-    .eta-route { font-size: 0.85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .eta-route { display: inline-flex; align-items: center; gap: 2px; min-width: 0; font-size: 0.85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    /* 第15輪：置頂按鈕（路線編號左邊）＋置頂行淡黃 highlighting */
+    .pin-btn { background: none; border: none; padding: 0 1px; cursor: pointer; font-size: 0.8rem; line-height: 1; opacity: 0.3; filter: grayscale(1); flex-shrink: 0; }
+    .pin-btn.pinned { opacity: 1; filter: none; }
+    .eta-row.pinned { background: #fffbeb; }
     .eta-pole { color: #9ca3af; font-size: 0.72rem; }
     .eta-fare { color: #059669; font-weight: 700; font-size: 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .eta-stop-name { color: #6b7280; font-size: 0.78rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .eta-badges { display: flex; gap: 3px; margin-top: 1px; }
     .eta-dest { font-size: 0.8rem; color: #374151; }
+    /* 第21輪：「往目的地」放喺巴士號右邊同一行（.eta-head flex 橫排） */
+    .eta-head { display: flex; align-items: center; gap: 3px; min-width: 0; }
+    .eta-dest-line { font-size: 0.78rem; color: #374151; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex-shrink: 1; }
     .eta-dest span, .eta-time span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
     .eta-time { font-size: 0.78rem; }
     /* BUS 徽章三色＋灰色預留格（小巴/叮叮留待未來數據接入） */
@@ -102,6 +113,7 @@
       </div>
       <div id="nearby-select-row" style="display:flex;gap:4px;margin-top:4px;">
         <select id="nearby-stop-select" style="flex:1;"><option>正在定位附近巴士站...</option></select>
+        <button id="unpin-all-btn" class="btn" title="一鍵取消所有置頂">取消置頂</button>
         <button id="refresh-nearby-btn" class="btn" title="強制重新整理車輛列表">更新</button>
       </div>
       <div id="fare-display" style="margin-top:4px;padding:6px;background:#fef3c7;border-radius:6px;font-size:0.8rem;display:none;"></div>
@@ -128,7 +140,7 @@
   </main>
   <script src="source/pole_map.js?v=20261228"></script>
   <script src="source/fare_map.js?v=20261228"></script>
-  <script src="app.js?v=20261229g"></script>
+  <script src="app.js?v=20261231i"></script>
 </body>
 </html>
 <!-- ======== [1/1] END ======== -->

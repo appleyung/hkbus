@@ -11,8 +11,8 @@ const state = {
   map: null,
   markers: [],
   useGoogleMap: false, // 問題1：預設使用街道圖（Leaflet/OSM），Google Map 列為備選
-  lat: 22.3822,
-  lng: 114.1884,
+  lat: 22.361836, // 第19輪：用戶指定預設位置（屯門）；第20輪更新座標
+  lng: 114.103109,
   stopPoleMap: {}, // 站柱編號對照表（從官方 Stop List API 載入）
   fareMap: {} // 路線 -> 全程車資映射
 };
@@ -24,6 +24,16 @@ let etaRefreshing = false;     // 10秒 ETA 自動更新防重疊
 let programmaticMove = false;  // 地圖 moveend 防護（區分用戶拖曳 vs 程式 setView）
 let moveEndTimer = null;
 const DEFAULT_ZOOM = 17;       // 第10輪：地圖預設縮放層級（用户反映 z16 揀唔到附近站，可在此調整）
+let pinnedRoutes = [];          // 第15輪：置頂路線編號陣列（localStorage 持久化，最多4部）
+let lastEtaRows = [];           // 第15輪：最近一次渲染嘅 ETA 行（置頂切換後即時重排用）
+let refreshCountdown = 30;      // 第16輪：【更新】按鈕倒數秒數（30→1，歸零自動更新；原為10秒）
+let selectedStopId = null;       // 第16輪：用戶揀選嘅站 ID（列表刷新後還原下拉選項，唔會跳返「0.全部」）
+// 第17輪：位置記憶——上次成功定位存喺 localStorage，開機直接用做背景位置，唔反复彈權限視窗
+// 第19輪：用戶指定嘅預設位置座標（無背景位置記錄時嘅保底基準點）；第20輪更新
+const DEFAULT_POS = { lat: 22.361836, lng: 114.103109 };
+const POS_KEY = 'last_position_v1';
+function loadLastPos() { try { const p = JSON.parse(localStorage.getItem(POS_KEY)); return (p && typeof p.lat === 'number' && typeof p.lng === 'number') ? p : null; } catch (e) { return null; } }
+function saveLastPos(lat, lng) { try { localStorage.setItem(POS_KEY, JSON.stringify({ lat: lat, lng: lng, ts: Date.now() })); } catch (e) {} }
 
 const API = {
   KMB: 'https://' + 'data.etabus' + '.gov.hk/v1/transport/kmb',
@@ -334,6 +344,7 @@ async function renderMaps(lat, lng) {
     // 問題5：用戶拖曳地圖放手（moveend）後，自動以新中心點更新附近站
     state.map.on('moveend', () => {
       if (programmaticMove) return;
+      setLocateActive(false); // 第16輪：用戶拖曳改咗位置 → 取消「定位」鍵揀中狀態
       clearTimeout(moveEndTimer);
       moveEndTimer = setTimeout(() => {
         const c = state.map.getCenter();
@@ -406,13 +417,22 @@ function getPoleNumber(stopId, stopName) {
 }
 
 // pickNearbyStop 而家只係用嚟高亮地圖 marker，ETA 已經由 loadAllNearbyEtas() 載入
+// 第16輪：記錄用戶揀選嘅站（selectedStopId）＋停用定位highlight＋防護 moveend 唔好重置下拉選項
+function setLocateActive(on) { const b = document.getElementById('locate-btn'); if (b) b.classList.toggle('active', !!on); }
 window.pickNearbyStop = async idx => {
   const s = state.nearStops[idx];
   if (!s) return;
+  selectedStopId = String(s.stop); // 第16輪：記住揀選站，updateNearby 重建下拉後還原，唔會跳返「0.全部」
+  setLocateActive(false);          // 第16輪：用戶手動揀咗車站 → 取消「定位」鍵嘅揀中狀態
   document.getElementById('nearby-stop-select').value = s.stop;
   updateGoogleMapFrame(s.lat, s.long);
-  // 問題5：手機點擊列表行時，地圖同步移到該站并高亮该行
-  if (state.map) state.map.setView([parseFloat(s.lat), parseFloat(s.long)], DEFAULT_ZOOM);
+  // 問題5：手機點擊列表行時，地圖同步移到該站并高亮该行；第16輪：加 programmaticMove 防護，避免 moveend 觸發 updateNearby 重置下拉
+  if (state.map) {
+    programmaticMove = true;
+    state.map.setView([parseFloat(s.lat), parseFloat(s.long)], DEFAULT_ZOOM);
+    clearTimeout(moveEndTimer);
+    moveEndTimer = setTimeout(() => { programmaticMove = false; }, 400);
+  }
   document.querySelectorAll('#nearby-eta-list .eta-row').forEach(el => {
     el.classList.toggle('selected', el.dataset.sidx === String(idx));
   });
@@ -503,10 +523,52 @@ async function loadAllNearbyEtas() {
   } finally { etaRefreshing = false; }
 }
 
+// 第15輪：置頂功能——最多 PIN_MAX 部車置頂喺車輛列表最頂，localStorage 持久化
+const PIN_KEY = 'pinned_routes_v1';
+const PIN_MAX = 4;
+function loadPinned() { try { const a = JSON.parse(localStorage.getItem(PIN_KEY) || '[]'); return Array.isArray(a) ? a.slice(0, PIN_MAX) : []; } catch (e) { return []; } }
+// 第21輪：置頂 key 改用「路線＋方向」（如 42M|青衣(長亨邨)），同一路線唔同方向各自計一個
+window.togglePin = pinKey => {
+  const arr = loadPinned();
+  const i = arr.indexOf(pinKey);
+  if (i >= 0) arr.splice(i, 1); // 取消置頂
+  else {
+    if (arr.length >= PIN_MAX) { alert(`最多置頂 ${PIN_MAX} 部車`); return; }
+    arr.push(pinKey);
+  }
+  try { localStorage.setItem(PIN_KEY, JSON.stringify(arr)); } catch (e) {}
+  renderEtaList(lastEtaRows); // 置頂切換後即時重排再渲染
+};
+// 第16輪：一鍵取消所有置頂（【取消置頂】鍵）
+window.unpinAll = () => {
+  try { localStorage.removeItem(PIN_KEY); } catch (e) {}
+  renderEtaList(lastEtaRows);
+};
+
 function renderEtaList(sortedRoutes) {
   const listEl = document.getElementById('nearby-eta-list');
   const prevScroll = listEl.scrollTop; // 問題3：10秒自動更新時保留用戶滾動位置，唔會跳返去頂
-  listEl.innerHTML = sortedRoutes.map(x => {
+  lastEtaRows = sortedRoutes; // 第15輪：記錄最近行，畀置頂切換後重排用
+  pinnedRoutes = loadPinned();
+  // 第18輪：自動修剪——部車走左（唔再喺列表）就自動清除對應置頂；第21輪：key 改用「路線＋方向」
+  {
+    const present = new Set(sortedRoutes.map(x => `${x.route}|${x.dest_tc}`));
+    const pruned = pinnedRoutes.filter(r => present.has(String(r)));
+    if (pruned.length !== pinnedRoutes.length) {
+      pinnedRoutes = pruned;
+      try { localStorage.setItem(PIN_KEY, JSON.stringify(pinnedRoutes)); } catch (e) {}
+    }
+  }
+  // 第16輪：去重——同一「路線＋目的地」只顯示最快嗰行（原本同一車號喺唔同站柱會重複出現）
+  const seenRD = new Set();
+  const deduped = sortedRoutes.filter(x => {
+    const k = `${x.route}|${x.dest_tc}`;
+    if (seenRD.has(k)) return false;
+    seenRD.add(k); return true;
+  });
+  // 第15輪：置頂路線永遠排最頂（穩定排序，組內保留原本 ETA 時間次序）；第22輪：改用「路線｜方向」key 比較
+  const rowsData = [...deduped].sort((a, b) => (pinnedRoutes.includes(`${b.route}|${b.dest_tc}`) ? 1 : 0) - (pinnedRoutes.includes(`${a.route}|${a.dest_tc}`) ? 1 : 0));
+  listEl.innerHTML = rowsData.map(x => {
     const etas = x.etas || [x.mins];
     const timeText1 = etas[0] === 0 ? '即將抵達' : `${etas[0]}分鐘`;
     const timeText2 = etas.length > 1 ? (etas[1] === 0 ? '即將抵達' : `${etas[1]}分鐘`) : '';
@@ -537,17 +599,20 @@ function renderEtaList(sortedRoutes) {
     if (!poleCode) { const m = String(rawStopName).match(/\(([A-Z]{2}\d{3})\)/); if (m) poleCode = m[1]; }
     const stopNameClean = String(rawStopName).replace(/\s*\([A-Z]{2}\d{3}\)/g, '').trim() || String(stopId);
     
-    // 第11輪：兩排對齊格式（Grid 固定欄寬，每行自動對齊）
-    // 第一排：路線編號｜往目的地｜(月台)站名｜第一個ETA；第二排：徽章｜車資｜空白｜第二個ETA
+    // 第21輪：「往目的地」放喺巴士號右邊同一行；置頂 key＝路線＋方向（data-pinkey）
     const t2Html = timeText2 ? `<span><strong style="color:#6b7280;">${timeText2}</strong></span>` : '<span>&nbsp;</span>';
-    return `<div class="eta-row" data-sidx="${sIdx}">
-      <div class="eta-cell"><span class="eta-route"><strong style="color:${opColor};">${x.route}</strong></span><span class="eta-badges"><span class="bus-badge ${busCls}">BUS</span><span class="bus-badge badge-off">小巴</span><span class="bus-badge badge-off">叮叮</span></span></div>
-      <div class="eta-cell eta-dest" title="往 ${x.dest_tc}"><span>往 ${x.dest_tc}</span></div>
-      <div class="eta-cell"><span class="eta-stop-name" title="${stopNameClean}">${poleCode ? `<span class="eta-pole">(${poleCode})</span> ` : ''}${stopNameClean}</span><span class="eta-fare">${fareText}</span></div>
+    const pinKey = `${x.route}|${x.dest_tc}`;
+    const isPinned = pinnedRoutes.includes(pinKey);
+    return `<div class="eta-row ${isPinned ? 'pinned' : ''}" data-sidx="${sIdx}">
+      <div class="eta-cell"><span class="eta-head"><button class="pin-btn ${isPinned ? 'pinned' : ''}" data-pinkey="${pinKey}" title="${isPinned ? '取消置頂呢部車' : '置頂呢部車（最多4部）'}">📌</button><strong style="color:${opColor};">${x.route}</strong><span class="eta-dest-line" title="往 ${x.dest_tc}">往 ${x.dest_tc}</span></span><span class="eta-badges"><span class="bus-badge ${busCls}">BUS</span><span class="bus-badge badge-off">小巴</span><span class="bus-badge badge-off">叮叮</span></span></div>
+      <div class="eta-cell"><span class="eta-stop-name" title="${stopNameClean}${poleCode ? ' ' + poleCode : ''}">${poleCode ? `<span class="eta-pole">(${poleCode})</span> ` : ''}${stopNameClean}</span><span class="eta-fare">${fareText}</span></div>
       <div class="eta-cell eta-time"><span><strong style="color:#e31937;">${timeText1}</strong></span>${t2Html}</div>
     </div>`;
   }).join('') || '<p style="color:#6b7280;font-size:0.78rem;padding:4px 0;">此站暫無班次</p>';
   listEl.scrollTop = prevScroll; // 問題3：還原滾動位置，更新期間唔影響用戶瀏覽
+  // 第18輪：【取消置頂】鍵顯示目前置頂數量（如「取消置頂(2)」），每次渲染同步更新
+  const unpinBtn = document.getElementById('unpin-all-btn');
+  if (unpinBtn) unpinBtn.textContent = pinnedRoutes.length > 0 ? `取消置頂(${pinnedRoutes.length})` : '取消置頂';
 }
 
 async function updateNearby(lat, lng) {
@@ -562,6 +627,12 @@ async function updateNearby(lat, lng) {
   // 加入「全部」選項作為第0項
   const allOption = state.nearStops.length > 0 ? `<option value="ALL">0. 全部附近站 (${state.nearStops.length}個)</option>` : '';
   sel.innerHTML = allOption + state.nearStops.map((s, i) => `<option value="${s.stop}">${i + 1}. ${fmtKmbStop(s.name_tc, s.stop)} - ${s.dist}米</option>`).join('') || '<option>350米內無九巴站</option>';
+  // 第16輪：重建下拉後還原用戶揀選嘅站（唔會跳返「0.全部」）；若該站已不在附近清單就清除揀選
+  if (selectedStopId) {
+    const keep = Array.from(sel.options).some(o => o.value === selectedStopId);
+    sel.value = keep ? selectedStopId : 'ALL';
+    if (!keep) selectedStopId = null;
+  }
   // 確保月台編號對照表已載入後重新渲染 dropdown（首次載入時 POLE_MAP 可能未就緒）
   if (Object.keys(window.POLE_MAP || {}).length === 0) {
     loadStopPoleMap().then(() => updateNearby(lat, lng)).catch(() => {});
@@ -821,19 +892,43 @@ async function boot() {
     const idx = state.nearStops.findIndex(s => s.stop === e.target.value);
     window.pickNearbyStop(idx >= 0 ? idx : 0);
   };
-  // 問題5：手機點擊下方車輛列表行 → 揀選該站（地圖移過去＋高亮）
+  // 問題5：手機點擊下方車輛列表行 → 揀選該站（地圖移過去＋高亮）；第15輪：📌置頂按鈕優先處理
   $('nearby-eta-list').addEventListener('click', e => {
+    const pinBtn = e.target.closest('.pin-btn');
+    if (pinBtn) { window.togglePin(pinBtn.dataset.pinkey); return; } // 第21輪：置頂 key＝路線＋方向，唔觸發揀站
     const row = e.target.closest('.eta-row');
     if (!row || !row.dataset.sidx) return;
     window.pickNearbyStop(parseInt(row.dataset.sidx, 10));
   });
-  $('locate-btn').onclick = () => navigator.geolocation.getCurrentPosition(p => updateNearby(p.coords.latitude, p.coords.longitude), () => updateNearby(22.3822, 114.1884));
-  // 問題4：【更新】按鈕強制立即重新整理車輛列表
-  $('refresh-nearby-btn').onclick = () => loadAllNearbyEtas();
-  // 問題3：車輛列表每 10 秒自動更新一次（只更新 ETA 列表區域，唔影響其他地方）
-  setInterval(() => { if (state.nearStops.length > 0) loadAllNearbyEtas(); }, 10000);
+  // 第17輪：【定位】鍵先會主動攞新位置；成功就存低做背景位置＋著燈；失敗就用上次嘅背景位置（無 GPS／拒絕授權都用到）
+  $('locate-btn').onclick = () => navigator.geolocation.getCurrentPosition(
+    p => { selectedStopId = null; saveLastPos(p.coords.latitude, p.coords.longitude); setLocateActive(true); updateNearby(p.coords.latitude, p.coords.longitude); },
+    () => {
+      const lp = loadLastPos(); // 第17輪：定位失敗（無GPS／拒絕授權）→ fallback 上次成功嘅背景位置
+      if (lp) { setLocateActive(true); updateNearby(lp.lat, lp.lng); return; }
+      updateNearby(DEFAULT_POS.lat, DEFAULT_POS.lng); // 第19輪：保底用用戶指定預設座標
+    },
+    { enableHighAccuracy: false, timeout: 8000, maximumAge: 120000 }
+  );
+  // 第16輪：【取消置頂】鍵一鍵清除所有置頂
+  $('unpin-all-btn').onclick = () => window.unpinAll();
+  // 問題4＋第15輪：【更新】按鈕強制立即重新整理並重設倒數；第16輪：倒數改 30 秒（原 10 秒），顯示 30→1，歸零自動更新
+  $('refresh-nearby-btn').textContent = '更新 30';
+  $('refresh-nearby-btn').onclick = () => { loadAllNearbyEtas(); refreshCountdown = 30; $('refresh-nearby-btn').textContent = '更新 30'; };
+  // 問題3：車輛列表每 30 秒自動更新一次（只更新 ETA 列表區域，唔影響其他地方）
+  setInterval(() => {
+    refreshCountdown--;
+    if (refreshCountdown <= 0) { refreshCountdown = 30; if (state.nearStops.length > 0) loadAllNearbyEtas(); }
+    $('refresh-nearby-btn').textContent = `更新 ${refreshCountdown}`;
+  }, 1000);
   await loadAllDataFast();
-  $('locate-btn').click();
+  // 第17輪：開機唔會自動彈權限視窗——先用上次嘅背景位置（有就著燈），無就用長安巴士總站基準點，確保無 GPS／未授權都用到
+  // 第19輪：開機保底改用用戶指定座標（之前靠站點清單搵「長安巴士總站」，清單載入失敗就會空白畫面）
+  const lastPos = loadLastPos();
+  if (lastPos) { setLocateActive(true); updateNearby(lastPos.lat, lastPos.lng); }
+  else updateNearby(DEFAULT_POS.lat, DEFAULT_POS.lng);
+  // 第20輪：載入網頁 2 秒後向裝置取得位置權限（延遲等畫面先渲染好；授權成功自動攞真實位置＋著燈，拒絕就用預設座標）
+  setTimeout(() => { $('locate-btn').click(); }, 2000);
 }
 
 boot();
