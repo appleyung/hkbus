@@ -16,6 +16,8 @@
     .wrap { width: 100%; max-width: 402px; height: calc(100dvh - 32px - env(safe-area-inset-top)); margin: 0 auto; padding: 6px; display: flex; flex-direction: column; gap: 6px; }
     /* 第11輪：手機版畫面分為兩個獨立區塊，互不影響——上方「附近站」區自己滾動、下方「搜尋鍵盤」區固定高度自己滾動 */
     @media (max-width: 767px) { .wrap { overflow: hidden; } #section-nearby { flex: 1 1 0; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; } #section-search { flex: 0 0 auto; max-height: 46dvh; overflow-y: auto; } }
+    /* 第24輪：手機版／PWA 全畫面最高點降低10px、最底部升高10px——避免 PWA 安裝後圓角畫面 CUT 走個角 */
+    @media (max-width: 767px) { body { padding-top: 10px; padding-bottom: 10px; } .wrap { height: calc(100dvh - 32px - env(safe-area-inset-top) - 20px); } }
     @media (min-width: 768px) { html, body { overflow: hidden; height: 100dvh; } .wrap { max-width: 980px; height: calc(100dvh - 32px); display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 12px; align-items: start; } }
     .card { background: var(--card); border-radius: 10px; padding: 8px 10px; box-shadow: 0 1px 2px rgba(0,0,0,0.06); width: 100%; }
     .map-wrap { position: relative; height: 112px; width: 100%; margin: 4px 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); touch-action: none; }
@@ -24,7 +26,8 @@
     .leaflet-container { touch-action: pan-x pan-y pinch-zoom !important; }
     #nearby-eta-list, #route-eta-box { margin-top: 4px; overflow-y: auto; overscroll-behavior: contain; }
     @media (max-width: 767px) {
-      #nearby-eta-list { height: 215px; }
+      /* 第24輪：列表唔再內層固定高度自己滾動——改由外層 #section-nearby 單一滾動，底部永遠齊整、無切半行、無空白分割 */
+      #nearby-eta-list { height: auto; }
       #route-eta-box { max-height: 200px; }
     }
     @media (min-width: 768px) {
@@ -60,8 +63,11 @@
        第一排：路線編號｜往目的地｜(月台)站名｜第一個ETA
        第二排：BUS/小巴/叮叮徽章｜車資｜（空白）｜第二個ETA */
     /* 第16輪：三欄格式——第一欄（路線編號／往目的地／徽章）｜第二欄（(月台)站名＋車資）｜第三欄（ETA） */
-    .eta-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) 6em; gap: 2px 8px; padding: 6px 0; border-bottom: 1px solid #f3f4f6; cursor: pointer; align-items: start; }
-    @media (max-width: 767px) { .eta-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 4.8em; gap: 2px 6px; } }
+    /* 第23輪：第一欄加寬（路線編號＋往目的地唔再擠迫）＋欄與欄之間加淺色豎線分隔，視覺上分得開 */
+    .eta-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 5.4em; gap: 2px 6px; padding: 6px 0; border-bottom: 1px solid #f3f4f6; cursor: pointer; align-items: start; }
+    @media (max-width: 767px) { .eta-row { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 4.6em; gap: 2px 5px; } }
+    .eta-row > .eta-cell + .eta-cell { border-left: 1px solid #f3f4f6; padding-left: 8px; }
+    @media (max-width: 767px) { .eta-row > .eta-cell + .eta-cell { padding-left: 6px; } }
     .eta-row.selected { background: #fef2f2; }
     .eta-cell { display: flex; flex-direction: column; min-width: 0; }
     .eta-route { display: inline-flex; align-items: center; gap: 2px; min-width: 0; font-size: 0.85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -85,6 +91,9 @@
     .bus-yellow { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
     .bus-blue { background: #dbeafe; color: #1e40af; border: 1px solid #93c5fd; }
     .badge-off { background: #f3f4f6; color: #9ca3af; border: 1px solid #d1d5db; }
+    /* 第23輪：綠巴＝綠、電車＝橙徽章（跟來源點著） */
+    .bus-green { background: #d1fae5; color: #065f46; border: 1px solid #6ee7b7; }
+    .bus-orange { background: #ffedd5; color: #9a3412; border: 1px solid #fdba74; }
     /* 第12輪：搜尋模式——直接取代整個附近站列表（標題列＋地圖＋下拉＋列表一併隱藏），電腦版手機版一致 */
     body.search-mode #nearby-head-row, body.search-mode .map-wrap, body.search-mode #nearby-select-row, body.search-mode #fare-display, body.search-mode #nearby-eta-list { display: none !important; }
     @media (max-width: 767px) {
@@ -140,7 +149,10 @@
   </main>
   <script src="source/pole_map.js?v=20261228"></script>
   <script src="source/fare_map.js?v=20261228"></script>
-  <script src="app.js?v=20261231i"></script>
+  <!-- 第23輪：綠巴／電車數據模組（純 JS、動態抓取＋localStorage 快照備援） -->
+  <script src="gmb.js?v=20261231a"></script>
+  <script src="tram.js?v=20261231a"></script>
+  <script src="app.js?v=20261231l"></script>
 </body>
 </html>
 <!-- ======== [1/1] END ======== -->

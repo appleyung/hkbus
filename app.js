@@ -215,9 +215,11 @@ function opColorOf(route) {
   return /^[1-9]/.test(route) ? '#e31937' : (['A','E','N','S'].some(p => String(route).startsWith(p)) ? '#b45309' : (/^K\d/.test(route) ? '#1e40af' : '#6b7280'));
 }
 
-// 第11輪：路線池篩選——「巴士」= KMB+CTB+MTR 合併；小巴/叮叮留待數據接入（目前空池，鍵盤全部停用）
+// 第11輪：路線池篩選——「巴士」= KMB+CTB+MTR 合併；第23輪：小巴/叮叮接入 GMB/TRAM 模組（動態數據、零寫死）
 function routePool() {
   if (state.filterOp === 'BUS') return state.allRoutes.filter(r => ['KMB', 'CTB', 'MTR'].includes(r.op));
+  if (state.filterOp === 'MINIBUS') return window.GMB ? window.GMB.routeList() : [];
+  if (state.filterOp === 'TRAM') return window.TRAM ? window.TRAM.routeList() : [];
   if (state.filterOp === 'ALL') return state.allRoutes;
   return state.allRoutes.filter(r => r.op === state.filterOp);
 }
@@ -452,7 +454,7 @@ function updateFareDisplay() {
   
   // 提取所有路線編號
   const routes = new Set();
-  etaList.querySelectorAll('strong').forEach(el => {
+  etaList.querySelectorAll('strong:not([data-ext])').forEach(el => { // 第23輪：排除綠巴/電車行（車資已喺行內顯示，唔混入巴士車資總結）
     const text = el.textContent.trim();
     if (/^[A-Z0-9]+$/i.test(text)) routes.add(text);
   });
@@ -483,43 +485,48 @@ async function loadAllNearbyEtas() {
     return;
   }
   
-  // 平行載入所有站嘅 ETA
+  // 第23輪：按來源分派 ETA 查詢——KMB 用官方 stop-eta API；綠巴用運輸署 etagmb 實時 API；電車無實時數據（另行附加 presence 行）
   const etaPromises = state.nearStops.map(async (stop, idx) => {
+    if (stop.op === 'GMB') {
+      const rows = await window.GMB.etaRowsForStop(stop.stop);
+      return rows.map(r => ({ ...r, stopIdx: idx }));
+    }
     try {
       const res = await safeFetch(`${API.KMB}/stop-eta/${stop.stop}`);
-      return { stopIdx: idx, stopName: stop.name_tc, data: res.data || [] };
+      return (res.data || []).filter(x => x.eta).map(x => ({ ...x, op: 'KMB', stopIdx: idx }));
     } catch (e) {
       console.warn(`無法載入站點 ${stop.stop} 嘅 ETA:`, e);
-      return { stopIdx: idx, stopName: stop.name_tc, data: [] };
+      return [];
     }
   });
   
-  const allEtas = await Promise.all(etaPromises);
+  const allRows = (await Promise.all(etaPromises)).flat();
   
-  // 合併所有 ETA，按時間排序
+  // 合併所有 ETA，按時間排序（第23輪：KMB＋綠巴統一合并；key 仍係 route+stopIdx）
   const mergedRoutes = {};
-  allEtas.forEach(({ stopIdx, stopName, data }) => {
-    data.filter(x => x.eta).forEach(x => {
-      const mins = Math.max(0, Math.round((new Date(x.eta) - Date.now()) / 60000));
-      const key = `${x.route}_${stopIdx}`; // 用 route+stopIdx 做 unique key
-      
-      // 從 state.nearStops[stopIdx] 攞完整嘅 stop ID（16位hex）
-      const fullStopId = state.nearStops[stopIdx]?.stop || '';
-      
-      if (!mergedRoutes[key]) {
-        mergedRoutes[key] = { ...x, mins, stopName, etas: [mins], stop: fullStopId };
-      } else if (mergedRoutes[key].etas.length < 2) {
-        mergedRoutes[key].etas.push(mins);
-        mergedRoutes[key].etas.sort((a, b) => a - b);
-        mergedRoutes[key].mins = mergedRoutes[key].etas[0];
-      }
-    });
+  allRows.forEach(x => {
+    // 綠巴 diff 本身係分鐘數；KMB 係 timestamp 要計差值
+    const mins = x.op === 'GMB' ? Math.max(0, x.mins) : Math.max(0, Math.round((new Date(x.eta) - Date.now()) / 60000));
+    const key = `${x.route}_${x.stopIdx}`; // 用 route+stopIdx 做 unique key
+    
+    if (!mergedRoutes[key]) {
+      mergedRoutes[key] = { ...x, mins, etas: [mins], stop: state.nearStops[x.stopIdx]?.stop || '' };
+    } else if (mergedRoutes[key].etas.length < 2) {
+      mergedRoutes[key].etas.push(mins);
+      mergedRoutes[key].etas.sort((a, b) => a - b);
+      mergedRoutes[key].mins = mergedRoutes[key].etas[0];
+    }
   });
   
   // 按第一個時間排序
   const sortedRoutes = Object.values(mergedRoutes).sort((a, b) => a.mins - b.mins);
   
-  renderEtaList(sortedRoutes.slice(0, 20)); // 顯示最多20條路線
+  // 第23輪：電車停 Station（電車站）無官方實時 API——喺列表尾部附加「無實時到站」presence 行（叮叮徽章點著）
+  const tramRows = state.nearStops.filter(s => s.op === 'TRAM').map(s => ({
+    route: '叮叮', dest_tc: '', mins: 9999, etas: [], op: 'TRAM', stop: s.stop, stopName: s.name_tc
+  }));
+  
+  renderEtaList(sortedRoutes.slice(0, 20).concat(tramRows)); // 顯示最多20條路線＋全部電車 presence 行
   } finally { etaRefreshing = false; }
 }
 
@@ -569,19 +576,24 @@ function renderEtaList(sortedRoutes) {
   // 第15輪：置頂路線永遠排最頂（穩定排序，組內保留原本 ETA 時間次序）；第22輪：改用「路線｜方向」key 比較
   const rowsData = [...deduped].sort((a, b) => (pinnedRoutes.includes(`${b.route}|${b.dest_tc}`) ? 1 : 0) - (pinnedRoutes.includes(`${a.route}|${a.dest_tc}`) ? 1 : 0));
   listEl.innerHTML = rowsData.map(x => {
-    const etas = x.etas || [x.mins];
-    const timeText1 = etas[0] === 0 ? '即將抵達' : `${etas[0]}分鐘`;
-    const timeText2 = etas.length > 1 ? (etas[1] === 0 ? '即將抵達' : `${etas[1]}分鐘`) : '';
+    // 第23輪：來源判定——巴士行點著[BUS]、綠巴行點著[小巴]（綠）、電車行點著[叮叮]（橙）
+    const rowOp = x.op || 'KMB';
+    const etas = x.etas || [];
+    const timeText1 = rowOp === 'TRAM' ? '<span style="color:#9ca3af;font-weight:400;">無實時到站</span>' : (etas.length === 0 ? '' : (etas[0] === 0 ? '即將抵達' : `${etas[0]}分鐘`));
+    const timeText2 = rowOp !== 'TRAM' && etas.length > 1 ? (etas[1] === 0 ? '即將抵達' : `${etas[1]}分鐘`) : '';
     
     // 第10輪：營運商判定 → 路線編號顏色＋BUS 徽章（優先序：有KMB紅色 > 無KMB有CTB黃色 > 淨MTR藍色）
     const hasKMB = /^[1-9]/.test(x.route);
     const hasCTB = ['A','E','N','S'].some(p => x.route.startsWith(p));
     const hasMTR = /^K\d/.test(x.route); // MTR巴士通常係 K 開頭
-    const opColor = hasKMB ? '#e31937' : (hasCTB ? '#b45309' : (hasMTR ? '#1e40af' : '#6b7280'));
-    const busCls = hasKMB ? 'bus-red' : (hasCTB ? 'bus-yellow' : (hasMTR ? 'bus-blue' : 'badge-off'));
+    let opColor = hasKMB ? '#e31937' : (hasCTB ? '#b45309' : (hasMTR ? '#1e40af' : '#6b7280'));
+    let busCls = hasKMB ? 'bus-red' : (hasCTB ? 'bus-yellow' : (hasMTR ? 'bus-blue' : 'badge-off'));
+    // 第23輪：綠巴＝綠、電車＝橙——路線編號顏色override
+    if (rowOp === 'GMB') opColor = '#047857';
+    else if (rowOp === 'TRAM') opColor = '#c2410c';
     
-    // 取得車資資料（官方數據只有單一 fullFare）
-    const fareData = state.fareMap[x.route];
+    // 取得車資資料（官方數據只有單一 fullFare）；第23輪：綠巴車資來自 JSON_GMB.json fullFare（跟行帶住）
+    const fareData = rowOp === 'GMB' ? (x.fare != null ? x.fare : null) : state.fareMap[x.route];
     let fareText = '$?';
     if (fareData !== undefined && fareData !== null) {
       fareText = `$${fareData}`;
@@ -589,8 +601,8 @@ function renderEtaList(sortedRoutes) {
     
     // 取得完整 stop ID（從 x.stop 欄位）
     const stopId = x.stop || '';
-    // 問題5：記錄呢行屬於邊個附近站，畀手機點擊揀選用
-    const sIdx = state.nearStops.findIndex(s => String(s.stop) === String(stopId));
+    // 問題5：記錄呢行屬於邊個附近站，畀手機點擊揀選用；第23輪：加埋來源判定（綠巴/電車數字 ID 同 KMB hex ID 唔同命名空間，避免誤配）
+    const sIdx = state.nearStops.findIndex(s => String(s.stop) === String(stopId) && (s.op || 'KMB') === rowOp);
     
     // 第10輪：站名＋月台編號分開（單行格式：路線往目的地 (月台) $車資 站名 [BUS][小巴][叮叮] 時間）
     const poleMap = window.POLE_MAP || {};
@@ -601,15 +613,23 @@ function renderEtaList(sortedRoutes) {
     
     // 第21輪：「往目的地」放喺巴士號右邊同一行；置頂 key＝路線＋方向（data-pinkey）
     const t2Html = timeText2 ? `<span><strong style="color:#6b7280;">${timeText2}</strong></span>` : '<span>&nbsp;</span>';
+    // 第23輪：徽章按來源點著；電車行無目的地所以唔顯示「往」
+    const badgesHtml = rowOp === 'GMB'
+      ? '<span class="bus-badge badge-off">BUS</span><span class="bus-badge bus-green">小巴</span><span class="bus-badge badge-off">叮叮</span>'
+      : (rowOp === 'TRAM'
+        ? '<span class="bus-badge badge-off">BUS</span><span class="bus-badge badge-off">小巴</span><span class="bus-badge bus-orange">叮叮</span>'
+        : `<span class="bus-badge ${busCls}">BUS</span><span class="bus-badge badge-off">小巴</span><span class="bus-badge badge-off">叮叮</span>`);
+    const destHtml = (rowOp === 'TRAM' || !x.dest_tc) ? '' : `<span class="eta-dest-line" title="往 ${x.dest_tc}">往 ${x.dest_tc}</span>`;
     const pinKey = `${x.route}|${x.dest_tc}`;
     const isPinned = pinnedRoutes.includes(pinKey);
     return `<div class="eta-row ${isPinned ? 'pinned' : ''}" data-sidx="${sIdx}">
-      <div class="eta-cell"><span class="eta-head"><button class="pin-btn ${isPinned ? 'pinned' : ''}" data-pinkey="${pinKey}" title="${isPinned ? '取消置頂呢部車' : '置頂呢部車（最多4部）'}">📌</button><strong style="color:${opColor};">${x.route}</strong><span class="eta-dest-line" title="往 ${x.dest_tc}">往 ${x.dest_tc}</span></span><span class="eta-badges"><span class="bus-badge ${busCls}">BUS</span><span class="bus-badge badge-off">小巴</span><span class="bus-badge badge-off">叮叮</span></span></div>
+      <div class="eta-cell"><span class="eta-head"><button class="pin-btn ${isPinned ? 'pinned' : ''}" data-pinkey="${pinKey}" title="${isPinned ? '取消置頂呢部車' : '置頂呢部車（最多4部）'}">📌</button><strong${rowOp === 'KMB' ? '' : ' data-ext="1"'} style="color:${opColor};">${x.route}</strong>${destHtml}</span><span class="eta-badges">${badgesHtml}</span></div>
       <div class="eta-cell"><span class="eta-stop-name" title="${stopNameClean}${poleCode ? ' ' + poleCode : ''}">${poleCode ? `<span class="eta-pole">(${poleCode})</span> ` : ''}${stopNameClean}</span><span class="eta-fare">${fareText}</span></div>
       <div class="eta-cell eta-time"><span><strong style="color:#e31937;">${timeText1}</strong></span>${t2Html}</div>
     </div>`;
   }).join('') || '<p style="color:#6b7280;font-size:0.78rem;padding:4px 0;">此站暫無班次</p>';
   listEl.scrollTop = prevScroll; // 問題3：還原滾動位置，更新期間唔影響用戶瀏覽
+  // 第24輪修正：唔再喺 JS 度強制改 listEl.style.height——手機版改用外層 #section-nearby 單一滾動（見 index.html CSS），內層固定高度係造成「切開／空白」嘅根因
   // 第18輪：【取消置頂】鍵顯示目前置頂數量（如「取消置頂(2)」），每次渲染同步更新
   const unpinBtn = document.getElementById('unpin-all-btn');
   if (unpinBtn) unpinBtn.textContent = pinnedRoutes.length > 0 ? `取消置頂(${pinnedRoutes.length})` : '取消置頂';
@@ -618,15 +638,19 @@ function renderEtaList(sortedRoutes) {
 async function updateNearby(lat, lng) {
   await renderMaps(lat, lng);
   const rad = Math.PI / 180;
-  state.nearStops = state.kmbStopsList.map(s => {
+  const kmbNear = state.kmbStopsList.map(s => {
     const dLat = (parseFloat(s.lat) - lat) * rad, dLon = (parseFloat(s.long) - lng) * rad;
     const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat * rad) * Math.cos(parseFloat(s.lat) * rad) * Math.sin(dLon / 2) ** 2;
-    return { ...s, dist: Math.round(6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))) };
+    return { ...s, op: 'KMB', dist: Math.round(6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))) };
   }).filter(s => s.dist <= 350).sort((a, b) => a.dist - b.dist);
+  // 第23輪：合併 350米內嘅綠巴站＋電車站（op 欄位分來源；徽章／顏色跟來源點著）
+  const gmbNear = window.GMB ? window.GMB.nearbyStops(lat, lng, 350) : [];
+  const tramNear = window.TRAM ? window.TRAM.nearbyStops(lat, lng, 350) : [];
+  state.nearStops = [...kmbNear, ...gmbNear, ...tramNear];
   const sel = document.getElementById('nearby-stop-select');
   // 加入「全部」選項作為第0項
   const allOption = state.nearStops.length > 0 ? `<option value="ALL">0. 全部附近站 (${state.nearStops.length}個)</option>` : '';
-  sel.innerHTML = allOption + state.nearStops.map((s, i) => `<option value="${s.stop}">${i + 1}. ${fmtKmbStop(s.name_tc, s.stop)} - ${s.dist}米</option>`).join('') || '<option>350米內無九巴站</option>';
+  sel.innerHTML = allOption + state.nearStops.map((s, i) => `<option value="${s.stop}">${i + 1}. ${fmtKmbStop(s.name_tc, s.stop)} - ${s.dist}米${s.op === 'GMB' ? ' [小巴]' : (s.op === 'TRAM' ? ' [叮叮]' : '')}</option>`).join('') || '<option>350米內沒有附近站</option>';
   // 第16輪：重建下拉後還原用戶揀選嘅站（唔會跳返「0.全部」）；若該站已不在附近清單就清除揀選
   if (selectedStopId) {
     const keep = Array.from(sel.options).some(o => o.value === selectedStopId);
@@ -641,7 +665,11 @@ async function updateNearby(lat, lng) {
     state.markers.forEach(m => state.map.removeLayer(m));
     state.markers = [L.circleMarker([lat, lng], { radius: 7, color: '#2563eb', fillOpacity: 0.9 }).addTo(state.map)];
     state.nearStops.forEach((s, i) => {
-      const mk = L.marker([parseFloat(s.lat), parseFloat(s.long)]).addTo(state.map).bindPopup(`${i + 1}. ${fmtKmbStop(s.name_tc, s.stop)}`);
+      // 第23輪：綠巴＝綠色圓點、電車＝橙色圓點、巴士保留預設藍色 pin——一眼分來源
+      const mk = (s.op === 'GMB' || s.op === 'TRAM')
+        ? L.circleMarker([parseFloat(s.lat), parseFloat(s.long)], { radius: 6, color: s.op === 'GMB' ? '#047857' : '#c2410c', fillOpacity: 0.9 }).addTo(state.map)
+        : L.marker([parseFloat(s.lat), parseFloat(s.long)]).addTo(state.map);
+      mk.bindPopup(`${i + 1}. ${fmtKmbStop(s.name_tc, s.stop)}`);
       mk.on('click', () => window.pickNearbyStop(i));
       state.markers.push(mk);
     });
@@ -704,6 +732,9 @@ async function selectMatchedRoutes(matched) {
       pushOpt('CTB|inbound', `往 ${r.orig_tc}`);
     }
     if (r.op === 'MTR') pushOpt('MTR|all', `${r.route} 港鐵接駁巴士`);
+    // 第23輪：綠巴方向選項（routeId+seq unique 一個方向）；電車方向選項（relation＝行車方向，from/to tag 提供總站名）
+    if (r.op === 'GMB') window.GMB.directionsFor(r.route).forEach(d => pushOpt(`GMB|${d.routeId}|${d.seq}`, `往 ${d.dest}`));
+    if (r.op === 'TRAM') window.TRAM.directionsFor(r.route).forEach(d => pushOpt(`TRAM|${d.relId || 'wiki'}`, d.from && d.to ? `${d.from} ⇄ ${d.to}` : (d.to || d.from || '電車路線')));
   });
   $('dir-select').innerHTML = opts.join('');
   
@@ -723,7 +754,9 @@ function dedupeStopsByName(stops) {
 }
 
 async function loadRouteStops() {
-  const rt = state.typed, [op, dirVal] = $('dir-select').value.split('|');
+  const rt = state.typed;
+  const parts = $('dir-select').value.split('|'); // 第23輪：GMB 用「GMB|routeId|seq」、TRAM 用「TRAM|relId」
+  const op = parts[0], dirVal = parts[1];
   let stops = [];
   if (op === 'KMB') {
     const res = await safeFetch(`${API.KMB}/route-stop/${rt}/${dirVal === 'O' ? 'outbound' : 'inbound'}/1`);
@@ -734,6 +767,12 @@ async function loadRouteStops() {
       if (!state.ctbStops[s.stop]) { const sr = await safeFetch(`${API.CTB}/stop/${s.stop}`); state.ctbStops[s.stop] = sr.data?.name_tc || s.stop; }
       return { id: s.stop, name: `${s.seq}. ${state.ctbStops[s.stop]} (${s.stop})` };
     }));
+  } else if (op === 'GMB') {
+    // 第23輪：綠巴站點完全來自本機索引（JSON_GMB.json 快照），無需額外 API call
+    stops = window.GMB.stopsForRoute(rt, dirVal, parts[2]);
+  } else if (op === 'TRAM') {
+    // 第23輪：電車站點次序來自 OSM relation 成員順序（快取快照）
+    stops = window.TRAM.stopsForRoute(rt, dirVal);
   } else {
     const res = await safeFetch(API.MTR, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ language: 'zh', routeName: rt }) });
     state.mtrStops = res.busStop || [];
@@ -747,7 +786,15 @@ async function loadRouteStops() {
 async function loadRouteEta() {
   const rt = state.typed;
   if (!rt) return;
-  const [op, dir] = $('dir-select').value.split('|');
+  const parts = $('dir-select').value.split('|'); // 第23輪：GMB「GMB|routeId|seq」、TRAM「TRAM|relId」
+  const op = parts[0], dir = parts[1];
+  // 第23輪：電車無官方實時到站 API——直接顯示路線資訊（唔需要揀站）；OSM 配對成功時 stop-select 會有行車次序站點
+  if (op === 'TRAM') {
+    const d0 = window.TRAM.directionsFor(rt)[0] || {};
+    $('route-eta-box').classList.remove('hidden');
+    $('route-eta-box').innerHTML = `<p style="color:#6b7280;font-size:0.78rem;padding:3px 0;">電車路線 ${rt}${d0.from && d0.to ? '：' + d0.from + ' ⇄ ' + d0.to : ''}（來源：維基百科）；電車暫時無實時到站數據${d0.relId ? '，上面嘅站點下拉已按行車次序排列' : ''}。</p>`;
+    return;
+  }
   const stopId = $('stop-select').value;
   if (!stopId) return;
   const now = Date.now();
@@ -763,12 +810,18 @@ async function loadRouteEta() {
   const chipHtml = Array.from(new Set(matchedRoutes.map(r => r.route)))
     .map(n => `<span class="bus-badge" style="color:#fff;background:${opColorOf(n)};border:none;">${n}</span>`).join(' ');
 
+
   // 第14輪：平行查詢三大來源（KMB＋CTB 用同一個 hex stop ID；MTR 用站名比對），邊個有數據就顯示邊個
   const [kmbRes, ctbRes] = await Promise.allSettled([
     safeFetch(`${API.KMB}/eta/${stopId}/${rt}/1`),
     safeFetch(`${API.CTB}/eta/ctb/${stopId}/${rt}`)
   ]);
   let items = [];
+  // 第23輪：綠巴實時 ETA（運輸署官方 etagmb API，按 route ID＋站 ID 查詢）
+  if (op === 'GMB') {
+    const gmbItems = await window.GMB.etaRowsForRouteStop(dirVal, parts[2], stopId);
+    items.push(...gmbItems.map(g => ({ mins: g.mins, route: rt, dest: g.dest })));
+  }
   if (kmbRes.status === 'fulfilled') {
     const d = dir || 'O';
     items.push(...(kmbRes.value.data || []).filter(x => x.eta && (!d || x.dir === d)).map(x => ({ mins: Math.max(0, Math.round((new Date(x.eta) - now) / 60000)), route: rt, dest: x.dest_tc })));
@@ -804,6 +857,12 @@ async function boot() {
   
   // 載入站名對照表（從 hk-bus-crawling，含月台號）
   loadStopPoleMap().catch(err => console.warn('站名對照表載入失敗:', err));
+  
+  // 第23輪：綠巴／電車數據模組——開機同步讀 localStorage 快照（第一渲染已包含小巴/電車站），背景更新後經 __onExtData 通知重渲染一次
+  let extRefreshTimer = null;
+  window.__onExtData = () => { clearTimeout(extRefreshTimer); extRefreshTimer = setTimeout(() => updateNearby(state.lat, state.lng), 800); };
+  if (window.GMB) window.GMB.init().catch(err => console.warn('GMB 初始化失敗:', err));
+  if (window.TRAM) window.TRAM.init().catch(err => console.warn('電車初始化失敗:', err));
   
   // 載入路線車資資料：先用本地快照（即時），再背景更新官方數據
   applyFareSnapshot();
