@@ -115,7 +115,7 @@
           <button id="locate-btn" class="btn">定位</button>
         </div>
       </div>
-      <div class="map-wrap" style="position:relative;">
+      <div class="map-wrap" style="position:sticky;top:0;z-index:5;">
         <button id="fullscreen-map-btn" class="btn" style="position:absolute;top:4px;right:4px;z-index:1000;background:#fff;border:1px solid #e5e7eb;padding:4px 8px;font-size:0.75rem;">⛶ 放大</button>
         <div id="osm-map"></div>
         <iframe id="gmap-frame" class="hidden" loading="lazy"></iframe>
@@ -126,6 +126,13 @@
         <button id="refresh-nearby-btn" class="btn" title="強制重新整理車輛列表">更新</button>
       </div>
       <div id="fare-display" style="margin-top:4px;padding:6px;background:#fef3c7;border-radius:6px;font-size:0.8rem;display:none;"></div>
+      <!-- 第25輪：附近站列表來源篩選 chips（全部/巴士/小巴/叮叮），同搜尋鍵盤同步 -->
+      <div class="bubbles" id="nearby-filter-chips" style="margin-top:4px;margin-bottom:0;">
+        <button class="pill active" data-op="ALL">全部</button>
+        <button class="pill" data-op="BUS">巴士</button>
+        <button class="pill" data-op="MINIBUS">小巴</button>
+        <button class="pill" data-op="TRAM">叮叮</button>
+      </div>
       <div id="nearby-eta-list"></div>
       <div style="display:flex;gap:4px;margin-top:4px;align-items:center;" id="dir-row" class="hidden">
         <select id="dir-select" style="flex:1.2;"></select>
@@ -152,7 +159,7 @@
   <!-- 第23輪：綠巴／電車數據模組（純 JS、動態抓取＋localStorage 快照備援） -->
   <script src="gmb.js?v=20261231a"></script>
   <script src="tram.js?v=20261231a"></script>
-  <script src="app.js?v=20261231l"></script>
+  <script src="app.js?v=20261231n"></script>
 </body>
 </html>
 <!-- ======== [1/1] END ======== -->

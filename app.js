@@ -1,6 +1,6 @@
 // ======== [1/4] 狀態、站柱編號格式化與極速快取讀取 ========
 const state = {
-  filterOp: 'BUS', // 第11輪：篩選分頁改為 巴士/小巴/叮叮（KMB+CTB+MTR 合併為「巴士」）
+  filterOp: 'ALL', // 第25輪：預設篩選改做「全部」（附近列表＋搜尋鍵盤同步；可揀 巴士/小巴/叮叮）
   typed: '',
   allRoutes: [],
   kmbStopsList: [],
@@ -31,6 +31,8 @@ let selectedStopId = null;       // 第16輪：用戶揀選嘅站 ID（列表刷
 // 第17輪：位置記憶——上次成功定位存喺 localStorage，開機直接用做背景位置，唔反复彈權限視窗
 // 第19輪：用戶指定嘅預設位置座標（無背景位置記錄時嘅保底基準點）；第20輪更新
 const DEFAULT_POS = { lat: 22.361836, lng: 114.103109 };
+// 第25輪：附近站搜尋半徑（半徑制，非直徑）——由 350米改做 250米；KMB／綠巴／電車三來源統一用呢個值
+const NEARBY_RADIUS_M = 250;
 const POS_KEY = 'last_position_v1';
 function loadLastPos() { try { const p = JSON.parse(localStorage.getItem(POS_KEY)); return (p && typeof p.lat === 'number' && typeof p.lng === 'number') ? p : null; } catch (e) { return null; } }
 function saveLastPos(lat, lng) { try { localStorage.setItem(POS_KEY, JSON.stringify({ lat: lat, lng: lng, ts: Date.now() })); } catch (e) {} }
@@ -481,7 +483,7 @@ async function loadAllNearbyEtas() {
   // 確保站名對照表已載入（避免渲染時 ghStopNameMap 仲係空）
   if (Object.keys(ghStopNameMap).length === 0) await loadStopPoleMap();
   if (state.nearStops.length === 0) {
-    document.getElementById('nearby-eta-list').innerHTML = '<p style="color:#6b7280;font-size:0.78rem;padding:4px 0;">350米內無巴士站</p>';
+    document.getElementById('nearby-eta-list').innerHTML = `<p style="color:#6b7280;font-size:0.78rem;padding:4px 0;">${NEARBY_RADIUS_M}米內無附近站</p>`;
     return;
   }
   
@@ -526,8 +528,22 @@ async function loadAllNearbyEtas() {
     route: '叮叮', dest_tc: '', mins: 9999, etas: [], op: 'TRAM', stop: s.stop, stopName: s.name_tc
   }));
   
-  renderEtaList(sortedRoutes.slice(0, 20).concat(tramRows)); // 顯示最多20條路線＋全部電車 presence 行
+  renderNearbyFiltered(sortedRoutes, tramRows); // 第25輪：先按篩選 chips（BUS/小巴/叮叮）過濾，再顯示最多20條路線＋電車 presence 行
   } finally { etaRefreshing = false; }
+}
+
+// 第25輪：附近站列表來源篩選——state.filterOp 同時控制搜尋鍵盤同附近列表；'ALL'/其他＝全部顯示
+function renderNearbyFiltered(sortedRoutes, tramRows) {
+  let rows = sortedRoutes;
+  if (state.filterOp === 'BUS') rows = sortedRoutes.filter(x => (x.op || 'KMB') === 'KMB');
+  else if (state.filterOp === 'MINIBUS') rows = sortedRoutes.filter(x => x.op === 'GMB');
+  else if (state.filterOp === 'TRAM') rows = [];
+  renderEtaList(rows.slice(0, 20).concat(state.filterOp === 'TRAM' ? tramRows : []));
+}
+// 第25輪：篩選 chips（全部/巴士/小巴/叮叮）——同搜尋鍵盤 op-bubbles 同步
+function syncFilterChips() {
+  document.querySelectorAll('#nearby-filter-chips .pill').forEach(b => b.classList.toggle('active', b.dataset.op === state.filterOp));
+  document.querySelectorAll('#op-bubbles .pill').forEach(b => b.classList.toggle('active', b.dataset.op === state.filterOp));
 }
 
 // 第15輪：置頂功能——最多 PIN_MAX 部車置頂喺車輛列表最頂，localStorage 持久化
@@ -642,15 +658,15 @@ async function updateNearby(lat, lng) {
     const dLat = (parseFloat(s.lat) - lat) * rad, dLon = (parseFloat(s.long) - lng) * rad;
     const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat * rad) * Math.cos(parseFloat(s.lat) * rad) * Math.sin(dLon / 2) ** 2;
     return { ...s, op: 'KMB', dist: Math.round(6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))) };
-  }).filter(s => s.dist <= 350).sort((a, b) => a.dist - b.dist);
-  // 第23輪：合併 350米內嘅綠巴站＋電車站（op 欄位分來源；徽章／顏色跟來源點著）
-  const gmbNear = window.GMB ? window.GMB.nearbyStops(lat, lng, 350) : [];
-  const tramNear = window.TRAM ? window.TRAM.nearbyStops(lat, lng, 350) : [];
+  }).filter(s => s.dist <= NEARBY_RADIUS_M).sort((a, b) => a.dist - b.dist);
+  // 第25輪：半徑由 350米改做 250米（NEARBY_RADIUS_M 統一控制，KMB／綠巴／電車三來源一致）；打開全圖不受影響
+  const gmbNear = window.GMB ? window.GMB.nearbyStops(lat, lng, NEARBY_RADIUS_M) : [];
+  const tramNear = window.TRAM ? window.TRAM.nearbyStops(lat, lng, NEARBY_RADIUS_M) : [];
   state.nearStops = [...kmbNear, ...gmbNear, ...tramNear];
   const sel = document.getElementById('nearby-stop-select');
   // 加入「全部」選項作為第0項
   const allOption = state.nearStops.length > 0 ? `<option value="ALL">0. 全部附近站 (${state.nearStops.length}個)</option>` : '';
-  sel.innerHTML = allOption + state.nearStops.map((s, i) => `<option value="${s.stop}">${i + 1}. ${fmtKmbStop(s.name_tc, s.stop)} - ${s.dist}米${s.op === 'GMB' ? ' [小巴]' : (s.op === 'TRAM' ? ' [叮叮]' : '')}</option>`).join('') || '<option>350米內沒有附近站</option>';
+  sel.innerHTML = allOption + state.nearStops.map((s, i) => `<option value="${s.stop}">${i + 1}. ${fmtKmbStop(s.name_tc, s.stop)} - ${s.dist}米${s.op === 'GMB' ? ' [小巴]' : (s.op === 'TRAM' ? ' [叮叮]' : '')}</option>`).join('') || `<option>${NEARBY_RADIUS_M}米內沒有附近站</option>`;
   // 第16輪：重建下拉後還原用戶揀選嘅站（唔會跳返「0.全部」）；若該站已不在附近清單就清除揀選
   if (selectedStopId) {
     const keep = Array.from(sel.options).some(o => o.value === selectedStopId);
@@ -910,12 +926,13 @@ async function boot() {
       isFullscreen = true;
     } else {
       // 退出全螢幕模式
-      mapWrap.style.position = 'relative';
-      mapWrap.style.top = '';
+      // 第25輪修正：退出全螢幕時還原做 sticky（唔係清空——清空會變返 relative，令「放大」制喺手機版消失）
+      mapWrap.style.position = 'sticky';
+      mapWrap.style.top = '0px';
       mapWrap.style.left = '';
       mapWrap.style.width = '';
       mapWrap.style.height = '';
-      mapWrap.style.zIndex = '';
+      mapWrap.style.zIndex = '5';
       mapWrap.style.borderRadius = '';
       $('fullscreen-map-btn').textContent = '⛶ 放大';
       isFullscreen = false;
@@ -925,16 +942,25 @@ async function boot() {
       if (state.map) state.map.invalidateSize();
     }, 300);
   };
+  // 第25輪：篩選 chips（附近站列表）＋搜尋鍵盤 op-bubbles 兩邊同步
+  $('nearby-filter-chips').onclick = e => {
+    if (!e.target.dataset.op) return;
+    state.filterOp = e.target.dataset.op;
+    syncFilterChips();
+    renderKeypad();
+    loadAllNearbyEtas(); // 重新渲染附近列表（ETA 已快取，唔會額外 fetch）
+  };
   $('op-bubbles').onclick = e => {
     if (!e.target.dataset.op) return;
     state.filterOp = e.target.dataset.op;
-    document.querySelectorAll('.pill').forEach(b => b.classList.toggle('active', b.dataset.op === state.filterOp));
+    syncFilterChips();
     renderKeypad();
+    loadAllNearbyEtas(); // 第25輪：搜尋鍵盤篩選同時過濾附近列表
   };
   $('clear-btn').onclick = () => {
-    state.typed = ''; state.filterOp = 'BUS'; // 第11輪：預設分頁「巴士」
+    state.typed = ''; state.filterOp = 'ALL'; // 第25輪：清除鍵還原篩選做「全部」
     document.body.classList.remove('search-mode');
-    document.querySelectorAll('.pill').forEach(b => b.classList.toggle('active', b.dataset.op === 'BUS'));
+    syncFilterChips();
     renderKeypad(); exitSearchMode();
   };
   $('back-btn').onclick = async () => {

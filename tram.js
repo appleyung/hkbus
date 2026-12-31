@@ -166,7 +166,7 @@ window.TRAM = (function () {
       const rel = stopsByRel[String(relId)];
       return rel ? rel.stops.map((s, i) => ({ id: s.nodeId, name: (i + 1) + '. ' + s.name })) : [];
     },
-    // 350米內嘅電車停 Station（Haversine，同 app.js 巴士站同一邏輯）
+    // radiusM 米內嘅電車停 Station（Haversine，同 app.js 巴士站同一邏輯；半徑由 app.js NEARBY_RADIUS_M 传入，第25輪起＝250米）
     nearbyStops(lat, lng, radiusM) {
       const out = [];
       Object.keys(nodeById).forEach(id => {

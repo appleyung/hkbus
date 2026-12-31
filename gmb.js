@@ -110,7 +110,7 @@ window.GMB = (function () {
       const list = r.stops[routeId + '_' + seq] || [];
       return list.map(s => ({ id: s[1], name: s[0] + '. ' + s[2] }));
     },
-    // 350米內嘅綠巴站（Haversine，同 app.js 巴士站同一邏輯）
+    // radiusM 米內嘅綠巴站（Haversine，同 app.js 巴士站同一邏輯；半徑由 app.js NEARBY_RADIUS_M 传入，第25輪起＝250米）
     nearbyStops(lat, lng, radiusM) {
       const out = [];
       Object.keys(stopsById).forEach(id => {
