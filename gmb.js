@@ -110,6 +110,17 @@ window.GMB = (function () {
       const list = r.stops[routeId + '_' + seq] || [];
       return list.map(s => ({ id: s[1], name: s[0] + '. ' + s[2] }));
     },
+    // 第27輪：單一綠巴站座標查詢（畀詳細頁顯示距離用）
+    stopPos(stopId) {
+      const s = stopsById[String(stopId)];
+      return s ? { lat: s.lat, lng: s.lng } : null;
+    },
+    // 第27輪：綠巴路線全程車資（畀詳細頁顯示；取第一個方向嘅 fullFare）
+    routeFare(code) {
+      const r = routesByCode[String(code).trim()];
+      if (!r || !r.dirs.length) return null;
+      return r.dirs[0][4] != null ? r.dirs[0][4] : null;
+    },
     // radiusM 米內嘅綠巴站（Haversine，同 app.js 巴士站同一邏輯；半徑由 app.js NEARBY_RADIUS_M 传入，第25輪起＝250米）
     nearbyStops(lat, lng, radiusM) {
       const out = [];
