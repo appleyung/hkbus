@@ -523,7 +523,29 @@ function getPoleNumber(stopId, stopName) {
 
 // pickNearbyStop 而家只係用嚟高亮地圖 marker，ETA 已經由 loadAllNearbyEtas() 載入
 // 第16輪：記錄用戶揀選嘅站（selectedStopId）＋停用定位highlight＋防護 moveend 唔好重置下拉選項
-function setLocateActive(on) { const b = document.getElementById('locate-btn'); if (b) b.classList.toggle('active', !!on); }
+// 第32輪：持續定位（watchPosition）——之前只用 getCurrentPosition 攞一次，移動緊時列表唔會跟住更新，但定位燈又著住，好誤導。
+// 而家【定位】鍵係開關制：撳一下開始持續定位（燈著＋移動超過300米自動更新列表），再撳一下關閉（燈熄）；用戶拖曳地圖／揀站都會自動停返持續定位
+let geoWatchId = null;
+function stopGeoWatch() { if (geoWatchId !== null) { try { navigator.geolocation.clearWatch(geoWatchId); } catch (e) {} geoWatchId = null; } }
+function startGeoWatch() {
+  if (!navigator.geolocation) return false;
+  stopGeoWatch();
+  geoWatchId = navigator.geolocation.watchPosition(
+    p => { // 第32輪：每次 GPS 更新→存低位置＋著燈＋移動超過閾值先更新列表（updateNearbyIfMoved 自帶 300米節流）
+      selectedStopId = null; saveLastPos(p.coords.latitude, p.coords.longitude); setLocateActive(true);
+      updateNearbyIfMoved(p.coords.latitude, p.coords.longitude);
+      refreshCountdown = 30; const rb = document.getElementById('refresh-nearby-btn'); if (rb) rb.textContent = '更新 30';
+    },
+    () => { // 定位失敗（拒絕授權／無訊號）→停watch＋熄燈，fallback 上次背景位置或預設座標
+      stopGeoWatch(); setLocateActive(false);
+      const lp = loadLastPos();
+      if (lp) updateNearbyIfMoved(lp.lat, lp.lng); else updateNearbyIfMoved(DEFAULT_POS.lat, DEFAULT_POS.lng);
+    },
+    { enableHighAccuracy: false, timeout: 8000, maximumAge: 120000 }
+  );
+  return true;
+}
+function setLocateActive(on) { const b = document.getElementById('locate-btn'); if (b) b.classList.toggle('active', !!on); if (!on) stopGeoWatch(); }
 window.pickNearbyStop = async idx => {
   const s = state.nearStops[idx];
   if (!s) return;
@@ -1364,17 +1386,11 @@ async function boot() {
     const ridx = parseInt(row.dataset.ridx, 10);
     if (!isNaN(ridx) && lastEtaRows[ridx]) window.showVehicleDetail(lastEtaRows[ridx]); // 第26輪：彈出詳細資料面板
   });
-  // 第17輪：【定位】鍵先會主動攞新位置；成功就存低做背景位置＋著燈；失敗就用上次嘅背景位置（無 GPS／拒絕授權都用到）
-  $('locate-btn').onclick = () => navigator.geolocation.getCurrentPosition(
-    // 第26輪：攞到真實位置→更新位置＋車輛資訊，並重置30秒倒數（開機次序：預設位置列表→30秒更新→攞位置→再更新＋重置）
-    p => { selectedStopId = null; saveLastPos(p.coords.latitude, p.coords.longitude); setLocateActive(true); updateNearbyIfMoved(p.coords.latitude, p.coords.longitude); refreshCountdown = 30; $('refresh-nearby-btn').textContent = '更新 30'; },
-    () => {
-      const lp = loadLastPos(); // 第17輪：定位失敗（無GPS／拒絕授權）→ fallback 上次成功嘅背景位置
-      if (lp) { setLocateActive(true); updateNearbyIfMoved(lp.lat, lp.lng); return; }
-      updateNearbyIfMoved(DEFAULT_POS.lat, DEFAULT_POS.lng); // 第19輪：保底用用戶指定預設座標
-    },
-    { enableHighAccuracy: false, timeout: 8000, maximumAge: 120000 }
-  );
+  // 第32輪：【定位】鍵改做開關制——開始／停止持續定位（watchPosition）；之前係 getCurrentPosition 攞一次就算，移動緊時列表唔會跟住郁但燈又著住
+  $('locate-btn').onclick = () => {
+    if (geoWatchId !== null) { stopGeoWatch(); setLocateActive(false); return; } // 再撳一下→關閉持續定位＋熄燈
+    startGeoWatch();
+  };
   // 第16輪：【取消置頂】鍵一鍵清除所有置頂
   $('unpin-all-btn').onclick = () => window.unpinAll();
   // 問題4＋第15輪：【更新】按鈕強制立即重新整理並重設倒數；第16輪：倒數改 30 秒（原 10 秒），顯示 30→1，歸零自動更新
