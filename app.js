@@ -239,8 +239,26 @@ function stopFareOf(op, route, stopId) {
 }
 // ======== 第28輪：分站車資索引 END ========
 
+// 第30輪：SVG icon——巴士＋時鐘圖案，代表交通工具到站時間查詢
 function initAppleIcon() {
-  const svg = `<svg xmlns="http://w3.org" width="180" height="180" viewBox="0 0 100 100"><rect width="100" height="100" fill="#e31937"/><rect x="22" y="18" width="56" height="54" rx="10" fill="#fff"/><rect x="28" y="26" width="44" height="22" rx="4" fill="#1f2937"/><circle cx="34" cy="61" r="5" fill="#1f2937"/><circle cx="66" cy="61" r="5" fill="#1f2937"/></svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 100 100">
+    <rect width="100" height="100" rx="22" fill="#e31937"/>
+    <!-- 巴士車身 -->
+    <rect x="18" y="35" width="64" height="38" rx="8" fill="#fff"/>
+    <!-- 巴士窗 -->
+    <rect x="24" y="40" width="20" height="14" rx="3" fill="#e31937" opacity=".3"/>
+    <rect x="56" y="40" width="20" height="14" rx="3" fill="#e31937" opacity=".3"/>
+    <!-- 巴士車頭燈 -->
+    <circle cx="28" cy="65" r="4" fill="#fbbf24"/>
+    <circle cx="72" cy="65" r="4" fill="#fbbf24"/>
+    <!-- 巴士車輪 -->
+    <circle cx="30" cy="78" r="6" fill="#1f2937"/>
+    <circle cx="70" cy="78" r="6" fill="#1f2937"/>
+    <!-- 時鐘（右上角）-->
+    <circle cx="75" cy="25" r="14" fill="#fff" stroke="#e31937" stroke-width="2.5"/>
+    <line x1="75" y1="25" x2="75" y2="18" stroke="#e31937" stroke-width="2.5" stroke-linecap="round"/>
+    <line x1="75" y1="25" x2="80" y2="25" stroke="#e31937" stroke-width="2" stroke-linecap="round"/>
+  </svg>`;
   const img = new Image();
   img.onload = () => {
     const c = document.createElement('canvas'); c.width = 180; c.height = 180;
