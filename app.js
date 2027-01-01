@@ -14,7 +14,8 @@ const state = {
   lat: 22.361836, // 第19輪：用戶指定預設位置（屯門）；第20輪更新座標
   lng: 114.103109,
   stopPoleMap: {}, // 站柱編號對照表（從官方 Stop List API 載入）
-  fareMap: {} // 路線 -> 全程車資映射
+  fareMap: {}, // 路線 -> 全程車資映射
+  stopFareIndex: {} // 第28輪：分站車資索引——key「op|路線」-> {站ID(大寫): 車資}；data.hkbus.app routeFareList 嘅 fares[i] 對應 stops[op][i]（由此站上車去終點嘅車資）
 };
 
 // ======== [0/4] 全域輔助變數（月台編號索引／自動更新防護／地圖 moveend 防護）========
@@ -73,7 +74,7 @@ async function loadStopPoleMap() {
   try {
     const cached = localStorage.getItem('gh_stop_names_v2');
     if (cached) { ghStopNameMap = JSON.parse(cached); return; }
-    const res = await safeFetch(API.HKBUS_ROUTEFARELIST);
+    const res = await getRouteFareList(); // 第28輪：同 loadStopFares 共用同一個 fetch promise，避免重複下載 8MB
     if (res && res.stopList) {
       // 途徑一：stopMap 入面 ["kmb", "4A68E282FEB3DAED"] -> 聚合ID -> stopList[聚合ID].name.zh
       const stopMap = res.stopMap || {};
@@ -165,8 +166,8 @@ function stripBom(s) {
 
 async function safeFetch(url, opt = {}) {
   const ctrl = new AbortController();
-  // JSON_BUS.json 檔案高達 77MB，需要較長 timeout；其他 API 維持 4.5 秒
-  const tid = setTimeout(() => ctrl.abort(), url.indexOf('routes-fares-geojson') >= 0 ? 30000 : 4500);
+  // JSON_BUS.json 檔案高達 77MB、routeFareList.min.json 8MB，需要較長 timeout；其他 API 維持 4.5 秒
+  const tid = setTimeout(() => ctrl.abort(), (url.indexOf('routes-fares-geojson') >= 0 || url.indexOf('routeFareList') >= 0) ? 30000 : 4500);
   try {
     const res = await fetch(url, { ...opt, signal: ctrl.signal });
     clearTimeout(tid);
@@ -181,6 +182,62 @@ function applyFareSnapshot() {
   if (!snap || Object.keys(state.fareMap).length > 0) return;
   state.fareMap = snap;
 }
+
+// ======== 第28輪：分站車資（分段收費）索引 ========
+// 數據來源：data.hkbus.app/routeFareList.min.json（同 loadStopPoleMap 共用同一個 fetch promise，唔會重複下載 8MB）。
+// 對齊規則（已用運輸署官方 FARE_BUS.xml／FARE_GMB.xml 交叉驗證）：每個路線方向 entry 入面，
+// fares[i] ＝喺 stops[op][i] 呢個站上車、去終點嘅車資；fares 長度＝stops 長度－1（終點站冇「上車站車資」）。
+// 顯示語意：「由此站搭去終點要幾錢」——所以同一條路線不同站嘅車資會唔同（分段收費），正係用戶要求嘅效果。
+const STOP_FARE_CACHE_KEY = 'stop_fares_v1';
+const STOP_FARE_TTL_MS = 7 * 24 * 3600 * 1000; // 快照 7 天過期，过期自動背景更新
+let rflPromise = null;
+function getRouteFareList() {
+  if (!rflPromise) rflPromise = safeFetch(API.HKBUS_ROUTEFARELIST).catch(e => { rflPromise = null; throw e; });
+  return rflPromise;
+}
+// 由 routeList 建立「op|路線 -> {站ID: 車資}」索引；同一站 ID 喺多個方向／服務類型出現時，以第一個為準（分段收費基本上同方向無關）
+function buildStopFareIndex(routeListObj) {
+  const idx = {};
+  Object.values(routeListObj || {}).forEach(v => {
+    if (!v || !v.route) return;
+    const co = (v.co || [])[0]; if (!co) return;
+    const fares = v.fares; if (!Array.isArray(fares)) return;
+    const stopsObj = v.stops || {};
+    let arr = stopsObj[co];
+    if (!Array.isArray(arr)) { const k = Object.keys(stopsObj).find(kk => Array.isArray(stopsObj[kk])); arr = k ? stopsObj[k] : null; }
+    if (!Array.isArray(arr)) return;
+    const key = String(co).toLowerCase() + '|' + String(v.route).trim();
+    const map = idx[key] || (idx[key] = {});
+    const n = Math.min(arr.length, fares.length);
+    for (let i = 0; i < n; i++) {
+      const sid = String(arr[i]).toUpperCase(); // KMB hex ID 統一大寫；GMB 數字 ID 不受影響
+      if (!(sid in map)) map[sid] = fares[i];
+    }
+  });
+  state.stopFareIndex = idx;
+}
+// 載入分站車資：先讀 localStorage 快照（7天 TTL），过期／冇快照就先同步等网络更新；成功後通知 app.js 重渲染車輛列表
+async function loadStopFares() {
+  try {
+    const c = JSON.parse(localStorage.getItem(STOP_FARE_CACHE_KEY) || 'null');
+    if (c && c.ts && Date.now() - c.ts < STOP_FARE_TTL_MS && c.idx && typeof c.idx === 'object') { state.stopFareIndex = c.idx; return true; }
+  } catch (e) { /* 快照壞掉就當冇，靠网络更新補救 */ }
+  const res = await getRouteFareList();
+  if (!res || !res.routeList) throw new Error('routeFareList 缺少 routeList');
+  buildStopFareIndex(res.routeList);
+  try { localStorage.setItem(STOP_FARE_CACHE_KEY, JSON.stringify({ ts: Date.now(), idx: state.stopFareIndex })); }
+  catch (e) { console.warn('分站車資快照寫入失敗（可能超出配額），本次僅記憶體有效:', e); }
+  return true;
+}
+// 查詢某站嘅「由此站去終點」車資；查唔到回傳 null，由呼叫端 fallback 做全程車資
+function stopFareOf(op, route, stopId) {
+  if (stopId == null || stopId === '') return null;
+  const m = state.stopFareIndex[String(op || 'KMB').toLowerCase() + '|' + String(route == null ? '' : route).trim()];
+  if (!m) return null;
+  const f = m[String(stopId).toUpperCase()];
+  return (f === undefined || f === null || f === '') ? null : f;
+}
+// ======== 第28輪：分站車資索引 END ========
 
 function initAppleIcon() {
   const svg = `<svg xmlns="http://w3.org" width="180" height="180" viewBox="0 0 100 100"><rect width="100" height="100" fill="#e31937"/><rect x="22" y="18" width="56" height="54" rx="10" fill="#fff"/><rect x="28" y="26" width="44" height="22" rx="4" fill="#1f2937"/><circle cx="34" cy="61" r="5" fill="#1f2937"/><circle cx="66" cy="61" r="5" fill="#1f2937"/></svg>`;
@@ -646,9 +703,9 @@ window.showVehicleDetail = async x => {
       const stops = d ? window.GMB.stopsForRoute(x.route, d.routeId, d.seq) : [];
       // 第27輪：每個站顯示距離而家幾遠（座標來自 GMB 索引 stopPos）；最近嘅一站高亮
       const gmbNearest = nearestStopIdxInList(stops, s => (window.GMB.stopPos(s.id) || {}).lat, s => (window.GMB.stopPos(s.id) || {}).lng);
-      // 第27輪：綠巴車資（全程）顯示喺每行
+      // 第27輪：綠巴車資（全程）顯示喺每行；第28輪：改用分站車資「由此站去終點」（每站可以唔同），查唔到先 fallback 全程
       const gmbFare = window.GMB.routeFare(x.route);
-      bodyHtml = stops.length ? '<ol>' + stops.map((s, i) => { const p = window.GMB.stopPos(s.id); return `<li class="${i === gmbNearest ? 'nearest-stop' : ''}"${p ? ` onclick="focusDetailStop(${p.lat},${p.lng})"` : ''}>${String(s.name).replace(/^\d+\.\s*/, '')}${p ? detailStopDist(p.lat, p.lng) : ''}${i === gmbNearest ? ' <span class="nearest-badge">最近</span>' : ''}${gmbFare != null ? ` <span class="eta-fare">$${gmbFare}</span>` : ''}</li>`; }).join('') + '</ol>' : '<p style="color:#6b7280;padding:8px 10px;">搵唔到呢條綠巴路線嘅站點資料</p>';
+      bodyHtml = stops.length ? '<ol>' + stops.map((s, i) => { const p = window.GMB.stopPos(s.id); const fw = stopFareOf('GMB', x.route, s.id); const fare = fw != null ? fw : gmbFare; return `<li class="${i === gmbNearest ? 'nearest-stop' : ''}"${p ? ` onclick="focusDetailStop(${p.lat},${p.lng})"` : ''}>${String(s.name).replace(/^\d+\.\s*/, '')}${p ? detailStopDist(p.lat, p.lng) : ''}${i === gmbNearest ? ' <span class="nearest-badge">最近</span>' : ''}${fare != null ? ` <span class="eta-fare">$${fare}</span>` : ''}</li>`; }).join('') + '</ol>' : '<p style="color:#6b7280;padding:8px 10px;">搵唔到呢條綠巴路線嘅站點資料</p>';
     } else if (op === 'TRAM') {
       bodyHtml = '<p style="color:#6b7280;padding:8px 10px;font-size:0.85rem;">電車無實時到站數據（官方無公開 API）。請用下方搜尋鍵輸入路線編號（1～6）查看途經站。</p>';
     } else {
@@ -668,9 +725,9 @@ window.showVehicleDetail = async x => {
       const coordMap = {};
       state.kmbStopsList.forEach(s => { coordMap[String(s.stop).toUpperCase()] = s; });
       const kmbNearest = nearestStopIdxInList(list, s => (coordMap[String(s.stop).toUpperCase()] || {}).lat, s => (coordMap[String(s.stop).toUpperCase()] || {}).long);
-      // 第27輪：KMB 車資（全程）顯示喺每行
+      // 第27輪：KMB 車資（全程）顯示喺每行；第28輪：改用分站車資「由此站去終點」（每站可以唔同），查唔到先 fallback 全程
       const kmbFare = state.fareMap[x.route];
-      bodyHtml = list.length ? '<ol>' + list.map((s, i) => { const c = coordMap[String(s.stop).toUpperCase()]; return `<li class="${i === kmbNearest ? 'nearest-stop' : ''}"${c ? ` onclick="focusDetailStop(${c.lat},${c.long})"` : ''}>${state.kmbStopsMap[s.stop] || s.stop}${c ? detailStopDist(c.lat, c.long) : ''}${i === kmbNearest ? ' <span class="nearest-badge">最近</span>' : ''}${kmbFare != null ? ` <span class="eta-fare">$${kmbFare}</span>` : ''}</li>`; }).join('') + '</ol>' : '<p style="color:#6b7280;padding:8px 10px;">搵唔到呢條巴士路線嘅站點資料</p>';
+      bodyHtml = list.length ? '<ol>' + list.map((s, i) => { const c = coordMap[String(s.stop).toUpperCase()]; const fw = stopFareOf('KMB', x.route, s.stop); const fare = fw != null ? fw : kmbFare; return `<li class="${i === kmbNearest ? 'nearest-stop' : ''}"${c ? ` onclick="focusDetailStop(${c.lat},${c.long})"` : ''}>${state.kmbStopsMap[s.stop] || s.stop}${c ? detailStopDist(c.lat, c.long) : ''}${i === kmbNearest ? ' <span class="nearest-badge">最近</span>' : ''}${fare != null ? ` <span class="eta-fare">$${fare}</span>` : ''}</li>`; }).join('') + '</ol>' : '<p style="color:#6b7280;padding:8px 10px;">搵唔到呢條巴士路線嘅站點資料</p>';
     }
   } catch (err) { bodyHtml = `<p style="color:#991b1b;padding:8px 10px;">載入失敗：${(err && err.message) || err}</p>`; }
   // 第27輪：詳細面板改用純 DOM overlay（彻底移除 iframe）——iframe 內 dvh／滾動喺手機版不可靠，係「出界＋撥唔動」嘅根因
@@ -685,12 +742,13 @@ window.showVehicleDetail = async x => {
   scheduleVehicleDetailPosition();
   setVdTop();
   setTimeout(() => { setVdTop(); }, 60);
-  // 第27輪：打開後自動滾動到「最近」站位置（用戶要求；延遲1秒等版面穩定＋內容渲染完成）
-  setTimeout(() => {
+  // 第28輪：打開後即時自動滾動到「最近」站位置（用戶要求；原本延遲1秒，改用雙重 requestAnimationFrame——等瀏覽器完成首次佈局即刻碌，唔使等）
+  const scrollToNearest = () => {
     const body = ov.querySelector('.detail-body');
     const nearestLi = body && body.querySelector('li.nearest-stop');
     if (body && nearestLi) body.scrollTop = Math.max(0, nearestLi.offsetTop - body.clientHeight / 2 + nearestLi.offsetHeight / 2);
-  }, 1000);
+  };
+  requestAnimationFrame(() => requestAnimationFrame(scrollToNearest));
   const head = document.createElement('div');
   head.className = 'detail-head';
   head.innerHTML = `<span>${title}</span><button onclick="closeVehicleDetail()">✕ 關閉</button>`;
@@ -751,7 +809,9 @@ function renderEtaBusRow(x, ridx) {
   let busCls = hasKMB ? 'bus-red' : (hasCTB ? 'bus-yellow' : (hasMTR ? 'bus-blue' : 'badge-off'));
   if (rowOp === 'GMB') opColor = '#047857';
   else if (rowOp === 'TRAM') opColor = '#c2410c';
-  const fareData = rowOp === 'GMB' ? (x.fare != null ? x.fare : null) : state.fareMap[x.route];
+  // 第28輪：分站車資——優先顯示「由此站搭去終點」嘅分段車資，先至 fallback 全程車資
+  let fareData = stopFareOf(rowOp, x.route, x.stop);
+  if (fareData == null) fareData = rowOp === 'GMB' ? (x.fare != null ? x.fare : null) : state.fareMap[x.route];
   let fareText = '$?';
   if (fareData !== undefined && fareData !== null) fareText = `$${fareData}`;
   const stopId = x.stop || '';
@@ -879,8 +939,9 @@ function renderEtaList(sortedRoutes) {
     if (rowOp === 'GMB') opColor = '#047857';
     else if (rowOp === 'TRAM') opColor = '#c2410c';
     
-    // 取得車資資料（官方數據只有單一 fullFare）；第23輪：綠巴車資來自 JSON_GMB.json fullFare（跟行帶住）
-    const fareData = rowOp === 'GMB' ? (x.fare != null ? x.fare : null) : state.fareMap[x.route];
+    // 第28輪：分站車資——優先顯示「由此站搭去終點」嘅分段車資（每站唔同），先至 fallback 全程車資
+    let fareData = stopFareOf(rowOp, x.route, x.stop);
+    if (fareData == null) fareData = rowOp === 'GMB' ? (x.fare != null ? x.fare : null) : state.fareMap[x.route];
     let fareText = '$?';
     if (fareData !== undefined && fareData !== null) {
       fareText = `$${fareData}`;
@@ -1186,6 +1247,10 @@ async function boot() {
   loadFareData().then(() => {
     if (Object.keys(state.fareMap).length === 0) return loadFareDataFallback();
   }).catch(err => console.warn('車資資料載入失敗:', err));
+  // 第28輪：分站車資索引（分段收費）——載入後重渲染一次車輛列表，每行顯示「由此站搭去終點」嘅真實車資
+  loadStopFares().then(() => {
+    if (lastEtaRows.length > 0) renderEtaList(lastEtaRows);
+  }).catch(err => console.warn('分站車資載入失敗（沿用全程車資顯示）:', err));
   
   // 初始化地圖顯示狀態（預設 Google Map）
   $('osm-map').classList.toggle('hidden', state.useGoogleMap);
