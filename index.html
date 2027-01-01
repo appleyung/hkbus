@@ -11,7 +11,9 @@
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%23e31937'/%3E%3C!-- 巴士車身 --%3E%3Crect x='18' y='35' width='64' height='38' rx='8' fill='%23fff'/%3E%3C!-- 巴士窗 --%3E%3Crect x='24' y='40' width='20' height='14' rx='3' fill='%23e31937' opacity='.3'/%3E%3Crect x='56' y='40' width='20' height='14' rx='3' fill='%23e31937' opacity='.3'/%3E%3C!-- 巴士車頭燈 --%3E%3Ccircle cx='28' cy='65' r='4' fill='%23fbbf24'/%3E%3Ccircle cx='72' cy='65' r='4' fill='%23fbbf24'/%3E%3C!-- 巴士車輪 --%3E%3Ccircle cx='30' cy='78' r='6' fill='%231f2937'/%3E%3Ccircle cx='70' cy='78' r='6' fill='%231f2937'/%3E%3C!-- 時鐘（右上角）--%3E%3Ccircle cx='75' cy='25' r='14' fill='%23fff' stroke='%23e31937' stroke-width='2.5'/%3E%3Cline x1='75' y1='25' x2='75' y2='18' stroke='%23e31937' stroke-width='2.5' stroke-linecap='round'/%3E%3Cline x1='75' y1='25' x2='80' y2='25' stroke='%23e31937' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="apple-touch-icon" id="apple-icon">
   <style>
-    :root { --theme: #e31937; --bg: #f4f5f7; --card: #fff; --border: #e5e7eb; }
+    /* 第33輪：--row-h 統一「車輛列表」同「詳細面板」每一列嘅高度，兩邊睇落一致 */
+    /* 第34輪：--row-h 由 2.5rem 加高做 2.9rem——用戶要求每個項目整高啲，唔squeeze */
+    :root { --theme: #e31937; --bg: #f4f5f7; --card: #fff; --border: #e5e7eb; --row-h: 2.9rem; }
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, sans-serif; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
     html, body { width: 100%; height: 100dvh; overflow: hidden; overscroll-behavior: none; touch-action: pan-x pan-y; background: var(--bg); color: #1f2937; }
     header { background: var(--theme); color: #fff; padding: calc(5px + env(safe-area-inset-top)) 10px 5px; display: flex; align-items: center; justify-content: center; gap: 6px; font-weight: 700; font-size: 0.88rem; }
@@ -49,7 +51,15 @@
     #vehicle-detail-ov .detail-head button { background: #fff; color: var(--theme); border: none; border-radius: 6px; padding: 4px 12px; font-weight: 800; cursor: pointer; flex-shrink: 0; }
     #vehicle-detail-ov .detail-body { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; overscroll-behavior: contain; }
     /* 第27輪：詳細頁站點可點擊（地圖定位＋刷新車輛列表）——cursor pointer＋hover 提示 */
-    #vehicle-detail-ov ol { margin: 6px 10px; padding-left: 26px; } #vehicle-detail-ov li { padding: 5px 0; border-bottom: 1px solid #f3f4f6; font-size: 0.85rem; cursor: pointer; }
+    /* 第33輪：詳細面板每一列高度同車輛列表一樣（--row-h），內容垂直居中 */
+    #vehicle-detail-ov ol { margin: 6px 10px; padding-left: 26px; } #vehicle-detail-ov li { height: var(--row-h); display: flex; align-items: center; gap: 4px; overflow: hidden; border-bottom: 1px solid #f3f4f6; font-size: 0.78rem; cursor: pointer; }
+    /* 第33輪：服務時間資料列（首班車／尾班車／班次）——樣式跟車輛列表欄分隔線一致 */
+    .detail-svc { flex: none; display: flex; gap: 0; border-bottom: 1px solid var(--border); background: #fff7ed; font-size: 0.78rem; }
+    .detail-svc span { flex: 1; text-align: center; padding: 5px 4px; color: #6b7280; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .detail-svc span + span { border-left: 1px solid #f3f4f6; }
+    .detail-svc b { color: var(--theme); font-weight: 700; }
+    /* 第36輪：搜尋結果頁（route-eta-box）N241 徽章加大——由 0.62rem 加到 0.78rem，同車輛列表文字一致 */
+    #route-eta-box .bus-badge { font-size: 0.78rem; padding: 2px 7px; }
     #vehicle-detail-ov li:hover { background: #f9fafb; }
     /* 第27輪：詳細頁最近車站高亮（紅底＋左紅邊）＋「最近」徽章 */
     #vehicle-detail-ov li.nearest-stop { background: #fef2f2; border-left: 3px solid var(--theme); padding-left: 6px; font-weight: 700; }
@@ -104,7 +114,8 @@
     /* 第16輪：三欄格式——第一欄（路線編號／往目的地／徽章）｜第二欄（(月台)站名＋車資）｜第三欄（ETA） */
     /* 第23輪：第一欄加寬（路線編號＋往目的地唔再擠迫）＋欄與欄之間加淺色豎線分隔，視覺上分得開 */
     /* 第29輪：車輛列表所有文字改細字體（統一 font-size）＋置頂按鈕加寬、點擊區域同 BUS 徽章同寬同高 */
-    .eta-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 5.4em; gap: 2px 6px; padding: 6px 0; border-bottom: 1px solid #f3f4f6; cursor: pointer; align-items: start; font-size: 0.78rem; }
+    /* 第33輪：min-height 對齊詳細面板列高（--row-h） */
+    .eta-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 5.4em; gap: 2px 6px; padding: 6px 0; border-bottom: 1px solid #f3f4f6; cursor: pointer; align-items: start; font-size: 0.78rem; min-height: var(--row-h); }
     @media (max-width: 767px) { .eta-row { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 4.6em; gap: 2px 5px; font-size: 0.78rem; } }
     .eta-row > .eta-cell + .eta-cell { border-left: 1px solid #f3f4f6; padding-left: 8px; }
     @media (max-width: 767px) { .eta-row > .eta-cell + .eta-cell { padding-left: 6px; } }
@@ -201,7 +212,10 @@
   <!-- 第23輪：綠巴／電車數據模組（純 JS、動態抓取＋localStorage 快照備援） -->
   <script src="gmb.js?v=20270101b"></script>
   <script src="tram.js?v=20261231a"></script>
-  <script src="app.js?v=20270101y"></script>
+  <!-- 第33輪：班次資料模組（首班／尾班／班次間隔，運輸署官方數據動態抓取）＋本機快照備援 -->
+  <script src="source/headway_snapshot.js?v=20270101z"></script>
+  <script src="headway.js?v=20270101z"></script>
+  <script src="app.js?v=20270102c"></script>
 </body>
 </html>
 <!-- ======== [1/1] END ======== -->
