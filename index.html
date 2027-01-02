@@ -150,7 +150,8 @@
     .bus-green { background: #d1fae5; color: #065f46; border: 1px solid #6ee7b7; }
     .bus-orange { background: #ffedd5; color: #9a3412; border: 1px solid #fdba74; }
     /* 第12輪：搜尋模式——直接取代整個附近站列表（標題列＋地圖＋下拉＋列表一併隱藏），電腦版手機版一致 */
-    body.search-mode #section-map, body.search-mode #nearby-select-row, body.search-mode #fare-display, body.search-mode #nearby-eta-list { display: none !important; }
+    /* 第37輪：搜尋模式不再隱藏地圖——用戶要求搜尋車輛後地圖保留，揀站時地圖同步移到該站 */
+    body.search-mode #nearby-select-row, body.search-mode #fare-display, body.search-mode #nearby-eta-list { display: none !important; }
     @media (max-width: 767px) {
       body.search-mode #route-eta-box { max-height: 45vh; overflow-y: auto; }
     }
@@ -211,11 +212,11 @@
   <script src="source/fare_map.js?v=20261228"></script>
   <!-- 第23輪：綠巴／電車數據模組（純 JS、動態抓取＋localStorage 快照備援） -->
   <script src="gmb.js?v=20270101b"></script>
-  <script src="tram.js?v=20261231a"></script>
+  <script src="tram.js?v=20270102a"></script>
   <!-- 第33輪：班次資料模組（首班／尾班／班次間隔，運輸署官方數據動態抓取）＋本機快照備援 -->
   <script src="source/headway_snapshot.js?v=20270101z"></script>
   <script src="headway.js?v=20270101z"></script>
-  <script src="app.js?v=20270102c"></script>
+  <script src="app.js?v=20270102e"></script>
 </body>
 </html>
 <!-- ======== [1/1] END ======== -->

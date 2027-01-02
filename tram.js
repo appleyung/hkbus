@@ -166,6 +166,11 @@ window.TRAM = (function () {
       const rel = stopsByRel[String(relId)];
       return rel ? rel.stops.map((s, i) => ({ id: s.nodeId, name: (i + 1) + '. ' + s.name })) : [];
     },
+    // 第37輪：單一電車停座標查詢（畀搜尋模式揀站時地圖同步用）
+    stopPos(nodeId) {
+      const n = nodeById[String(nodeId)];
+      return (n && n.lat != null && n.lng != null) ? { lat: n.lat, lng: n.lng } : null;
+    },
     // radiusM 米內嘅電車停 Station（Haversine，同 app.js 巴士站同一邏輯；半徑由 app.js NEARBY_RADIUS_M 传入，第25輪起＝250米）
     nearbyStops(lat, lng, radiusM) {
       const out = [];
