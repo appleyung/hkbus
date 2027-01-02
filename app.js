@@ -567,6 +567,7 @@ function getPoleNumber(stopId, stopName) {
 // 而家【定位】鍵係開關制：撳一下開始持續定位（燈著＋移動超過300米自動更新列表），再撳一下關閉（燈熄）；用戶拖曳地圖／揀站都會自動停返持續定位
 let geoWatchId = null;
 let geoPollTimer = null;        // 第38輪：定位開啟期間每2秒主動攞一次位置（用戶要求）
+let geoForceUpdate = false;     // 第39輪：每次開定位後首次攞到位置→強制更新車輛列表（唔受50米閾值限制），解決「定完位列表消失」
 function stopGeoWatch() {
   if (geoWatchId !== null) { try { navigator.geolocation.clearWatch(geoWatchId); } catch (e) {} geoWatchId = null; }
   if (geoPollTimer !== null) { clearInterval(geoPollTimer); geoPollTimer = null; } // 第38輪：停輪詢
@@ -574,11 +575,18 @@ function stopGeoWatch() {
 function startGeoWatch() {
   if (!navigator.geolocation) return false;
   stopGeoWatch();
-  const onPos = p => { // 第37輪：每次 GPS 更新→存低位置＋著燈；移動超過50米先更新列表；開機首次定位等2秒再強制更新一次
+  geoForceUpdate = true; // 第39輪：每次撳定位／開機自動定位→首次成功攞到位置就強制更新列表
+  const onPos = p => { // 第37輪：每次 GPS 更新→存低位置＋著燈；第39輪：開定位後首次定位強制更新（開機首次等2秒），其後移動超過50米先更新
     selectedStopId = null; saveLastPos(p.coords.latitude, p.coords.longitude); setLocateActive(true);
     autoRefreshS = 20; // 第38輪：攞到位置→還原20秒自動刷新
-    if (bootGeoPending) { bootGeoPending = false; const la = p.coords.latitude, ln = p.coords.longitude; setTimeout(() => updateNearby(la, ln), 2000); }
-    else updateNearbyIfMoved(p.coords.latitude, p.coords.longitude, GPS_MOVE_THRESHOLD_M);
+    if (geoForceUpdate) {
+      geoForceUpdate = false;
+      const la = p.coords.latitude, ln = p.coords.longitude, delay = bootGeoPending ? 2000 : 0; // 開機首次定位等2秒（第37輪要求），其後即時更新
+      if (bootGeoPending) bootGeoPending = false;
+      setTimeout(() => updateNearby(la, ln), delay);
+    } else {
+      updateNearbyIfMoved(p.coords.latitude, p.coords.longitude, GPS_MOVE_THRESHOLD_M);
+    }
   };
   const onErr = () => { // 定位失敗（拒絕授權／無訊號）→停watch＋熄燈，fallback 上次背景位置或預設座標；第37輪：未能取得位置→自動刷新改10秒一次
     stopGeoWatch(); setLocateActive(false);
